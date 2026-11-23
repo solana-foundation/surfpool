@@ -2000,9 +2000,29 @@ impl Full for SurfpoolFullRpc {
                 &tx.message,
                 loaded_addresses.as_ref().map(|l| l.all_loaded_addresses()),
             );
+            // Agave answers a requested account the transaction does not write from the bank, so
+            // the requested accounts are loaded too: a forked surfnet fetches them like the
+            // transaction's own.
+            let observed_pubkeys: Vec<Option<Pubkey>> = config
+                .accounts
+                .as_ref()
+                .map(|accounts| {
+                    accounts
+                        .addresses
+                        .iter()
+                        .map(|address| Pubkey::from_str(address).ok())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut pubkeys_to_load = transaction_pubkeys.clone();
+            for pubkey in observed_pubkeys.iter().flatten() {
+                if !pubkeys_to_load.contains(pubkey) {
+                    pubkeys_to_load.push(*pubkey);
+                }
+            }
 
             svm_locker
-                .get_multiple_accounts(&remote_ctx, &transaction_pubkeys, None)
+                .get_multiple_accounts(&remote_ctx, &pubkeys_to_load, None)
                 .await?;
 
             // Convert TransactionLoadedAddresses to LoadedAddresses before it gets consumed
@@ -2010,8 +2030,8 @@ impl Full for SurfpoolFullRpc {
 
             // Like Agave's simulation bank: the context slot, the replacement blockhash and the
             // simulated state come from one guard, taken once the accounts are loaded.
-            let (read, replacement_blockhash, tx_message, simulation, balances) = svm_locker
-                .with_svm_reader(|svm_reader| {
+            let (read, replacement_blockhash, tx_message, simulation, balances, observed_state) =
+                svm_locker.with_svm_reader(|svm_reader| {
                     let read = svm_reader.read_slot(config.commitment, config.min_context_slot)?;
                     let replacement_blockhash = config.replace_recent_blockhash.then(|| {
                         let (blockhash, last_valid_block_height) =
@@ -2069,12 +2089,22 @@ impl Full for SurfpoolFullRpc {
                             })
                         })
                         .transpose()?;
+                    // The simulation writes nothing back, so this is also the post-simulation
+                    // state of every requested account the transaction does not write.
+                    let mut observed_state = Vec::with_capacity(observed_pubkeys.len());
+                    for pubkey in observed_pubkeys.iter() {
+                        observed_state.push(match pubkey {
+                            Some(pubkey) => svm_reader.get_account(pubkey)?,
+                            None => None,
+                        });
+                    }
                     Ok::<_, jsonrpc_core::Error>((
                         read,
                         replacement_blockhash,
                         tx_message,
                         simulation,
                         balances,
+                        observed_state,
                     ))
                 })?;
             let loaded_accounts_data_size = match &simulation {
@@ -2086,7 +2116,8 @@ impl Full for SurfpoolFullRpc {
                     let mut accounts = None;
                     if let Some(observed_accounts) = config.accounts {
                         let mut ui_accounts = vec![];
-                        for observed_pubkey in observed_accounts.addresses.iter() {
+                        for (idx, observed_pubkey) in observed_accounts.addresses.iter().enumerate()
+                        {
                             let mut ui_account = None;
                             for (updated_pubkey, account) in tx_info.post_accounts.iter() {
                                 if observed_pubkey.eq(&updated_pubkey.to_string()) {
@@ -2101,6 +2132,22 @@ impl Full for SurfpoolFullRpc {
                                             .account,
                                     );
                                 }
+                            }
+                            // post_accounts holds only the accounts the transaction writes.
+                            if ui_account.is_none()
+                                && let (Some(pubkey), Some(account)) =
+                                    (observed_pubkeys[idx], observed_state[idx].as_ref())
+                            {
+                                ui_account = Some(
+                                    svm_locker
+                                        .account_to_rpc_keyed_account(
+                                            &pubkey,
+                                            account,
+                                            &RpcAccountInfoConfig::default(),
+                                            None,
+                                        )
+                                        .account,
+                                );
                             }
                             ui_accounts.push(ui_account);
                         }
@@ -4165,7 +4212,10 @@ mod tests {
             simulation_res.value.err, None,
             "Unexpected simulation error"
         );
-        let accounts = simulation_res.value.accounts.expect("accounts were requested");
+        let accounts = simulation_res
+            .value
+            .accounts
+            .expect("accounts were requested");
         assert_eq!(accounts.len(), 3);
         assert_eq!(
             accounts[0].as_ref().map(|a| a.lamports),
