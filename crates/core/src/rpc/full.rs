@@ -2158,20 +2158,11 @@ impl Full for SurfpoolFullRpc {
         });
 
         const MAX_SLOT_RANGE: u64 = 500_000;
-        if let Some(end) = end_slot {
-            if end < start_slot {
-                // early return for invalid range
-                return Box::pin(async { Ok(vec![]) });
-            }
-            if end.saturating_sub(start_slot) > MAX_SLOT_RANGE {
-                return Box::pin(async move {
-                    Err(Error::invalid_params(format!(
-                        "Slot range too large. Maximum: {}, Requested: {}",
-                        MAX_SLOT_RANGE,
-                        end.saturating_sub(start_slot)
-                    )))
-                });
-            }
+        if let Some(end) = end_slot
+            && end < start_slot
+        {
+            // early return for invalid range
+            return Box::pin(async { Ok(vec![]) });
         }
 
         let SurfnetRpcContext {
@@ -2186,9 +2177,11 @@ impl Full for SurfpoolFullRpc {
             let committed_latest_slot = svm_locker
                 .read_slot(Some(commitment), config.min_context_slot)?
                 .slot();
+            // As in Agave, a missing end slot means the largest range allowed, and
+            // the range is checked after clamping it to the latest slot.
             let effective_end_slot = end_slot
-                .map(|end| end.min(committed_latest_slot))
-                .unwrap_or(committed_latest_slot);
+                .unwrap_or_else(|| start_slot.saturating_add(MAX_SLOT_RANGE))
+                .min(committed_latest_slot);
 
             if effective_end_slot.saturating_sub(start_slot) > MAX_SLOT_RANGE {
                 return Err(Error::invalid_params(format!(
@@ -2251,10 +2244,6 @@ impl Full for SurfpoolFullRpc {
             combined_slots.extend(local_slots);
             combined_slots.sort_unstable();
             combined_slots.dedup();
-
-            if combined_slots.len() > MAX_SLOT_RANGE as usize {
-                combined_slots.truncate(MAX_SLOT_RANGE as usize);
-            }
 
             Ok(combined_slots)
         })
@@ -5395,6 +5384,47 @@ mod tests {
             .unwrap();
 
         assert_eq!(result, vec![100, 101, 102]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_blocks_clamps_end_slot_before_checking_range() {
+        // Agave clamps the end slot to the latest slot before it checks the range.
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer.latest_epoch_info.absolute_slot = 150;
+        });
+
+        let result = setup
+            .rpc
+            .get_blocks(
+                Some(setup.context.clone()),
+                100,
+                Some(RpcBlocksConfigWrapper::EndSlotOnly(Some(1_000_000))),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(result.last(), Some(&150));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_blocks_no_end_slot_caps_range() {
+        // Without an end slot, Agave returns at most the maximum range.
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer.latest_epoch_info.absolute_slot = 600_100;
+        });
+
+        let result = setup
+            .rpc
+            .get_blocks(Some(setup.context.clone()), 100, None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(result.first(), Some(&100));
+        assert_eq!(result.last(), Some(&500_100));
+        assert_eq!(result.len(), 500_001);
     }
 
     #[tokio::test(flavor = "multi_thread")]
