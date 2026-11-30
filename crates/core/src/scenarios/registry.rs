@@ -2554,6 +2554,7 @@ templates: []
         }
     }
 
+    #[test]
     fn every_whirlpool_property_has_a_label_and_description() {
         let registry = TemplateRegistry::new();
         let mut missing = Vec::new();
