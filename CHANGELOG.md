@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.9.0](https://github.com/solana-foundation/surfpool/compare/v1.8.0...v1.9.0) (2026-12-02)
+
+
+### Features
+
+* **scenarios:** add Chainlink support - data feed template ([#943](https://github.com/solana-foundation/surfpool/issues/943)) ([49c5f21](https://github.com/solana-foundation/surfpool/commit/49c5f21166691310a724513b214895cae467ba1b))
+* **scenarios:** add OpenBook v2 support - state templates & presets ([#970](https://github.com/solana-foundation/surfpool/issues/970)) ([39a7202](https://github.com/solana-foundation/surfpool/commit/39a720213be32bfaaf033d53de8215d8599bd106))
+* **scenarios:** rework Meteora DLMM and add DAMM v2 support - state templates by pool address ([#983](https://github.com/solana-foundation/surfpool/issues/983)) ([0cc067d](https://github.com/solana-foundation/surfpool/commit/0cc067d8d51181d92799c91af3f4e220e20c822d))
+* **scenarios:** rework Orca Whirlpool support - state templates by pool address ([#982](https://github.com/solana-foundation/surfpool/issues/982)) ([2dac6b5](https://github.com/solana-foundation/surfpool/commit/2dac6b535ddbe5bf22427b23ad7be3418ec9e968))
+
+
+### Bug Fixes
+
+* **rpc:** handle the getBlocks slot range as Agave does ([#981](https://github.com/solana-foundation/surfpool/issues/981)) ([cacd1a7](https://github.com/solana-foundation/surfpool/commit/cacd1a76729803a5307bd889dcb316753976a4e9))
+* **rpc:** validate the getBlockProduction slot range as Agave does ([#980](https://github.com/solana-foundation/surfpool/issues/980)) ([9893afc](https://github.com/solana-foundation/surfpool/commit/9893afcae1ad71b2a2b5ee8065f32f5ef6a13921))
+
 ## [1.8.0](https://github.com/solana-foundation/surfpool/compare/v1.7.0...v1.8.0) (2026-11-25)
 
 
