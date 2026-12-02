@@ -54,7 +54,8 @@ human price. `status` bits: 0 open or increase liquidity, 1 decrease liquidity, 
 |---|---|---|
 | `status` | bitmask of disabled operations | `4` = swaps off, `0` = everything on |
 | `open_time` | unix seconds | |
-| `trade_fee_rate`, `creator_fee_rate` | parts per million of the input | `2500` = 0.25% |
+| `trade_fee_rate` | parts per million of the input | `2500` = 0.25% |
+| `creator_fee_rate` | parts per million of the input, or of the output when the pool's `creator_fee_on` names the output token (`1` = token 0 only, `2` = token 1 only) | `2500` = 0.25% |
 | `protocol_fee_rate`, `fund_fee_rate` | parts per million of the collected fee, together at most `1000000` | `120000` = 12% of the fee |
 
 `status` bits: 0 deposit, 1 withdraw, 2 swap.

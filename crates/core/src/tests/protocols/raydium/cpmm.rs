@@ -184,6 +184,16 @@ async fn overrides_through_materializer_touch_only_their_own_bytes() {
     };
     let pool_after = read(WSOL_USELESS_POOL);
     let config_after = read(AMM_CONFIG_INDEX_0);
+    assert_eq!(
+        pool_after.data.len(),
+        pool_before.data.len(),
+        "override changed pool account size"
+    );
+    assert_eq!(
+        config_after.data.len(),
+        config_before.data.len(),
+        "override changed config account size"
+    );
 
     let pool_outside: Vec<usize> = diff_indices(&pool_before.data, &pool_after.data)
         .into_iter()
