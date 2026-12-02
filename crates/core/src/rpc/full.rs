@@ -5596,9 +5596,16 @@ mod tests {
         assert_eq!(result, expected);
     }
 
+    #[test_case(false; "tower_bft")]
+    #[test_case(true; "alpenglow")]
     #[tokio::test(flavor = "multi_thread")]
-    async fn test_get_blocks_leaves_out_slots_a_time_travel_skipped() {
-        let setup = TestSetup::new(SurfpoolFullRpc);
+    async fn test_get_blocks_leaves_out_slots_a_time_travel_skipped(alpenglow: bool) {
+        let features = if alpenglow {
+            surfpool_types::SvmFeatureConfig::new().enable(agave_feature_set::alpenglow::id())
+        } else {
+            surfpool_types::SvmFeatureConfig::new().disable(agave_feature_set::alpenglow::id())
+        };
+        let setup = TestSetup::new_with_features(SurfpoolFullRpc, features);
         let last_block = setup.context.svm_locker.with_svm_writer(|svm_writer| {
             svm_writer.confirm_current_block().unwrap();
             let last_block = svm_writer.get_latest_absolute_slot() - 1;
@@ -5621,8 +5628,9 @@ mod tests {
             .get_block_time(Some(setup.context.clone()), skipped)
             .await
             .unwrap_err();
-        // Not rooted yet: Agave's `BlockNotAvailable`.
-        assert_eq!(block_time.code.code(), -32004);
+        // Alpenglow has rooted the gap; TowerBFT still reports BlockNotAvailable.
+        let expected_error = if alpenglow { -32007 } else { -32004 };
+        assert_eq!(block_time.code.code(), expected_error);
         let block = setup
             .rpc
             .get_block(
@@ -5635,7 +5643,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(block.code.code(), -32004);
+        assert_eq!(block.code.code(), expected_error);
     }
 
     // helper to insert blocks into the SVM at specific slots
@@ -6633,14 +6641,21 @@ mod tests {
 
     /// A validator answers these from the bank its commitment selects (`get_bank_with_config`),
     /// so the value and the context slot are the finalized bank's, not the tip's.
+    #[test_case(false; "tower_bft")]
+    #[test_case(true; "alpenglow")]
     #[tokio::test(flavor = "multi_thread")]
-    async fn reads_answer_from_the_slot_their_commitment_names() {
+    async fn reads_answer_from_the_slot_their_commitment_names(alpenglow: bool) {
         use crate::rpc::{
             bank_data::{BankData, SurfpoolBankDataRpc},
             minimal::{Minimal, SurfpoolMinimalRpc},
         };
 
-        let setup = TestSetup::new(SurfpoolFullRpc);
+        let features = if alpenglow {
+            surfpool_types::SvmFeatureConfig::new().enable(agave_feature_set::alpenglow::id())
+        } else {
+            surfpool_types::SvmFeatureConfig::new().disable(agave_feature_set::alpenglow::id())
+        };
+        let setup = TestSetup::new_with_features(SurfpoolFullRpc, features);
         let locker = &setup.context.svm_locker;
         for _ in 0..40 {
             locker.confirm_current_block(&None).await.unwrap();
@@ -6668,9 +6683,11 @@ mod tests {
             .rpc
             .is_blockhash_valid(ctx(), tip_blockhash.to_string(), finalized)
             .unwrap();
-        assert!(
-            !valid.value,
-            "the tip blockhash is not in the finalized bank"
+        assert_eq!(valid.context.slot, finalized_slot);
+        assert_eq!(valid.value, alpenglow);
+        assert_eq!(
+            locker.get_latest_absolute_slot() - finalized_slot,
+            if alpenglow { 1 } else { 31 }
         );
 
         let payer = Keypair::new();
