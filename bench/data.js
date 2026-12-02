@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796241200231,
+  "lastUpdate": 1796241865133,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -719,6 +719,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2315.5147710094957,
             "range": "2242.9..2343.8",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "khomenkovyuriy@gmail.com",
+            "name": "KhomDev",
+            "username": "KhomDev"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "cacd1a76729803a5307bd889dcb316753976a4e9",
+          "message": "fix(rpc): handle the getBlocks slot range as Agave does (#981)\n\nCo-authored-by: KhomDev <KhomDev@users.noreply.github.com>",
+          "timestamp": "2026-12-02T14:59:48-05:00",
+          "tree_id": "a90513a768cdbcad17e9da1fa0aa68f05e52c11c",
+          "url": "https://github.com/solana-foundation/surfpool/commit/cacd1a76729803a5307bd889dcb316753976a4e9"
+        },
+        "date": 1796241864042,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 99.2,
+            "range": "98.8..100.0",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64302.6,
+            "range": "63836.6..65203.6",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2270.9,
+            "range": "2256.6..2279.1",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2219.306757131833,
+            "range": "2205.1..2219.5",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2305,
+            "range": "2270.4..2332.9",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2254.754119862419,
+            "range": "2204.9..2265.9",
             "unit": "tx/s"
           }
         ]
