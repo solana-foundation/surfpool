@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796241865133,
+  "lastUpdate": 1796243639451,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -779,6 +779,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2254.754119862419,
             "range": "2204.9..2265.9",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "micaiahreid@gmail.com",
+            "name": "Micaiah Reid",
+            "username": "MicaiahReid"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "b8ab9adca1134b361992696a4eb1001dee7c970f",
+          "message": "chore: update LiteSVM dependencies to 0.18.3 (#988)",
+          "timestamp": "2026-12-02T15:29:21-05:00",
+          "tree_id": "ca6aede696339bb82191e32792e927416066050c",
+          "url": "https://github.com/solana-foundation/surfpool/commit/b8ab9adca1134b361992696a4eb1001dee7c970f"
+        },
+        "date": 1796243638346,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 99.2,
+            "range": "98.7..99.7",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 63971.5,
+            "range": "58692.1..65400.6",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2349.3,
+            "range": "2279.8..2351.0",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2296.4222510224376,
+            "range": "2219.1..2298.7",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2321.4,
+            "range": "2291.4..2329.4",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2269.029764114821,
+            "range": "2235.0..2271.5",
             "unit": "tx/s"
           }
         ]
