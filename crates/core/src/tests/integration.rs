@@ -5130,15 +5130,22 @@ fn test_time_travel_absolute_timestamp(test_type: TestType) {
 
 /// A time travel to a slot at a given time lands there at that time, not at the time the slot
 /// time extrapolates, and leaves the time of every block before the jump as it was.
-#[test]
-fn time_travel_to_a_slot_at_a_time() {
+#[test_case(false; "tower_bft")]
+#[test_case(true; "alpenglow")]
+fn time_travel_to_a_slot_at_a_time(alpenglow: bool) {
     use crate::rpc::full::{Full, SurfpoolFullRpc};
 
     let slot_time = 1_000;
-    let simnet = boot_simnet(
+    let features = if alpenglow {
+        SvmFeatureConfig::new().enable(agave_feature_set::alpenglow::id())
+    } else {
+        SvmFeatureConfig::new().disable(agave_feature_set::alpenglow::id())
+    };
+    let simnet = boot_simnet_with_features(
         BlockProductionMode::Manual,
         Some(slot_time),
         TestType::no_db(),
+        features,
     )
     .expect("the simnet should boot");
     let svm_locker = simnet.locker.clone();
@@ -5195,12 +5202,16 @@ fn time_travel_to_a_slot_at_a_time() {
         .clone()
         .unwrap();
     assert_eq!(
-        status.confirmation_status
-            == Some(solana_transaction_status::TransactionConfirmationStatus::Finalized),
-        status.slot <= finalized
+        status.confirmation_status,
+        Some(if alpenglow {
+            solana_transaction_status::TransactionConfirmationStatus::Finalized
+        } else {
+            solana_transaction_status::TransactionConfirmationStatus::Confirmed
+        })
     );
-    // Skipped slots are no confirmations: the two blocks after it, then the landing.
-    assert_eq!(status.confirmations, Some(3));
+    assert_eq!(status.slot <= finalized, alpenglow);
+    // The gap adds no confirmations; Alpenglow has already finalized the transaction.
+    assert_eq!(status.confirmations, if alpenglow { None } else { Some(3) });
 
     let clock = svm_locker.with_svm_reader(|svm| svm.inner.get_sysvar::<Clock>());
     assert_eq!(
@@ -5209,9 +5220,10 @@ fn time_travel_to_a_slot_at_a_time() {
     );
     confirm_block();
     confirm_block();
-    // Under TowerBFT, a block's time is the Clock its transactions read.
-    assert_eq!(block_time(landing), Some(a_day_ago as i64));
-    assert_eq!(block_time(landing + 1), Some(a_day_ago as i64 + 1));
+    // Alpenglow stamps the block at its end; TowerBFT uses its opening Clock.
+    let landed_block_time = a_day_ago as i64 + i64::from(alpenglow);
+    assert_eq!(block_time(landing), Some(landed_block_time));
+    assert_eq!(block_time(landing + 1), Some(landed_block_time + 1));
     assert_eq!(block_time(before_jump), time_before_jump);
 
     // The slot open when the travel is asked for is closed by the time it lands: it lands on
@@ -10834,6 +10846,9 @@ fn test_nonce_accounts() {
         }
         _ => panic!("Nonce account is not initialized"),
     };
+
+    // A durable nonce cannot advance in the slot where it was initialized.
+    svm_locker.with_svm_writer(|svm| svm.confirm_current_block().unwrap());
 
     let to_pubkey = Pubkey::new_unique();
     // Use the nonce in a transaction
