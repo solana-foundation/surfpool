@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796138518676,
+  "lastUpdate": 1796222944228,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -539,6 +539,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2272.3432606506867,
             "range": "2266.6..2337.8",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "102983346+92Infinitus92@users.noreply.github.com",
+            "name": "Georgi Petroff",
+            "username": "92Infinitus92"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0cc067d8d51181d92799c91af3f4e220e20c822d",
+          "message": "feat(scenarios): rework Meteora DLMM and add DAMM v2 support - state templates by pool address (#983)",
+          "timestamp": "2026-12-02T09:44:26-05:00",
+          "tree_id": "1d5e9fc9d62aa8f4cc3acb5faf5983d67c81c35f",
+          "url": "https://github.com/solana-foundation/surfpool/commit/0cc067d8d51181d92799c91af3f4e220e20c822d"
+        },
+        "date": 1796222943279,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 100,
+            "range": "98.8..102.3",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 63542.2,
+            "range": "60975.2..64809.0",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2317.3,
+            "range": "2299.6..2330.7",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2256.435639309425,
+            "range": "2247.5..2280.1",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2373,
+            "range": "2361.3..2435.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2319.8637933258137,
+            "range": "2299.0..2371.7",
             "unit": "tx/s"
           }
         ]
