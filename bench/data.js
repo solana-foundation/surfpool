@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796222944228,
+  "lastUpdate": 1796238409645,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -599,6 +599,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2319.8637933258137,
             "range": "2299.0..2371.7",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "khomenkovyuriy@gmail.com",
+            "name": "KhomDev",
+            "username": "KhomDev"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9893afcae1ad71b2a2b5ee8065f32f5ef6a13921",
+          "message": "fix(rpc): validate the getBlockProduction slot range as Agave does (#980)\n\nCo-authored-by: KhomDev <KhomDev@users.noreply.github.com>",
+          "timestamp": "2026-12-02T14:02:10-05:00",
+          "tree_id": "0c265a8108e27460b3b736e1e090d30dc6bf01a0",
+          "url": "https://github.com/solana-foundation/surfpool/commit/9893afcae1ad71b2a2b5ee8065f32f5ef6a13921"
+        },
+        "date": 1796238408430,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.8,
+            "range": "98.5..99.7",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64496.5,
+            "range": "62671.6..64940.3",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2318.2,
+            "range": "2253.8..2369.9",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2257.5650678455395,
+            "range": "2194.5..2314.4",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2338.7,
+            "range": "2311.9..2381.3",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2292.6701283211305,
+            "range": "2255.2..2334.6",
             "unit": "tx/s"
           }
         ]
