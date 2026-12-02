@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796238409645,
+  "lastUpdate": 1796241200231,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -659,6 +659,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2292.6701283211305,
             "range": "2255.2..2334.6",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "149597981+Shrysxs@users.noreply.github.com",
+            "name": "Shreyas",
+            "username": "Shrysxs"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "39a720213be32bfaaf033d53de8215d8599bd106",
+          "message": "feat(scenarios): add OpenBook v2 support - state templates & presets (#970)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-02T14:48:39-05:00",
+          "tree_id": "db132877d639ea5c94d0a42edf4d357ae90518c9",
+          "url": "https://github.com/solana-foundation/surfpool/commit/39a720213be32bfaaf033d53de8215d8599bd106"
+        },
+        "date": 1796241199258,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 97.8,
+            "range": "97.6..99.2",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64851,
+            "range": "63483.7..65088.3",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2270.9,
+            "range": "2262.9..2313.1",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2217.09395690415,
+            "range": "2204.1..2263.4",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2380.6,
+            "range": "2292.6..2395.0",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2315.5147710094957,
+            "range": "2242.9..2343.8",
             "unit": "tx/s"
           }
         ]
