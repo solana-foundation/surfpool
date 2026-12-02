@@ -445,7 +445,7 @@ pub struct OverrideTemplate {
     pub name: String,
     /// Description of what this template does
     pub description: String,
-    /// Protocol this template is for (e.g., "Pyth", "Switchboard")
+    /// Protocol this template is for (e.g., "Pyth", "Chainlink")
     pub protocol: String,
     /// IDL for the account structure - defines all available fields and types.
     ///
