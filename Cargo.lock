@@ -5010,9 +5010,9 @@ checksum = "92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0"
 
 [[package]]
 name = "litesvm"
-version = "0.18.1"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8fe187ac113cebaa49af5dce82dfd1084177e5434d78815f409a6a22676b294"
+checksum = "d1cac29be8a4ac3500882a897a2e7e98a02cf4c8436618a46c20c9445fdbc52f"
 dependencies = [
  "agave-feature-set",
  "agave-precompiles",
@@ -5080,9 +5080,9 @@ dependencies = [
 
 [[package]]
 name = "litesvm-token"
-version = "0.18.1"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4b84fd985c9b2815f2696de7fda7c99260291f6e62b5c61873bd909281926b4"
+checksum = "f6f8359c1d81a2a7808eb720a9b2db2cdf96b29152ace29633b148da3080e99f"
 dependencies = [
  "litesvm",
  "smallvec",
@@ -11898,7 +11898,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "surfpool-bench"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -11924,7 +11924,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-cli"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "actix-cors",
  "actix-web",
@@ -11990,7 +11990,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-core"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "agave-feature-set",
  "agave-geyser-plugin-interface",
@@ -12110,7 +12110,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-db"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "diesel",
  "diesel-dynamic-schema",
@@ -12123,7 +12123,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-mcp"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "bs58",
  "crossbeam-channel",
@@ -12146,7 +12146,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-sdk"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -12183,7 +12183,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-sdk-node"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "hiro-system-kit",
  "log 0.4.33",
@@ -12224,7 +12224,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-types"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "agave-feature-set",
  "anchor-lang-idl",

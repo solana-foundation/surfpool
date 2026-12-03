@@ -2158,20 +2158,11 @@ impl Full for SurfpoolFullRpc {
         });
 
         const MAX_SLOT_RANGE: u64 = 500_000;
-        if let Some(end) = end_slot {
-            if end < start_slot {
-                // early return for invalid range
-                return Box::pin(async { Ok(vec![]) });
-            }
-            if end.saturating_sub(start_slot) > MAX_SLOT_RANGE {
-                return Box::pin(async move {
-                    Err(Error::invalid_params(format!(
-                        "Slot range too large. Maximum: {}, Requested: {}",
-                        MAX_SLOT_RANGE,
-                        end.saturating_sub(start_slot)
-                    )))
-                });
-            }
+        if let Some(end) = end_slot
+            && end < start_slot
+        {
+            // early return for invalid range
+            return Box::pin(async { Ok(vec![]) });
         }
 
         let SurfnetRpcContext {
@@ -2186,9 +2177,11 @@ impl Full for SurfpoolFullRpc {
             let committed_latest_slot = svm_locker
                 .read_slot(Some(commitment), config.min_context_slot)?
                 .slot();
+            // As in Agave, a missing end slot means the largest range allowed, and
+            // the range is checked after clamping it to the latest slot.
             let effective_end_slot = end_slot
-                .map(|end| end.min(committed_latest_slot))
-                .unwrap_or(committed_latest_slot);
+                .unwrap_or_else(|| start_slot.saturating_add(MAX_SLOT_RANGE))
+                .min(committed_latest_slot);
 
             if effective_end_slot.saturating_sub(start_slot) > MAX_SLOT_RANGE {
                 return Err(Error::invalid_params(format!(
@@ -2251,10 +2244,6 @@ impl Full for SurfpoolFullRpc {
             combined_slots.extend(local_slots);
             combined_slots.sort_unstable();
             combined_slots.dedup();
-
-            if combined_slots.len() > MAX_SLOT_RANGE as usize {
-                combined_slots.truncate(MAX_SLOT_RANGE as usize);
-            }
 
             Ok(combined_slots)
         })
@@ -5398,6 +5387,47 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_blocks_clamps_end_slot_before_checking_range() {
+        // Agave clamps the end slot to the latest slot before it checks the range.
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer.latest_epoch_info.absolute_slot = 150;
+        });
+
+        let result = setup
+            .rpc
+            .get_blocks(
+                Some(setup.context.clone()),
+                100,
+                Some(RpcBlocksConfigWrapper::EndSlotOnly(Some(1_000_000))),
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(result.last(), Some(&150));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_blocks_no_end_slot_caps_range() {
+        // Without an end slot, Agave returns at most the maximum range.
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer.latest_epoch_info.absolute_slot = 600_100;
+        });
+
+        let result = setup
+            .rpc
+            .get_blocks(Some(setup.context.clone()), 100, None, None)
+            .await
+            .unwrap();
+
+        assert_eq!(result.first(), Some(&100));
+        assert_eq!(result.last(), Some(&500_100));
+        assert_eq!(result.len(), 500_001);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn test_get_blocks_no_end_slot() {
         let setup = TestSetup::new(SurfpoolFullRpc);
 
@@ -5596,9 +5626,16 @@ mod tests {
         assert_eq!(result, expected);
     }
 
+    #[test_case(false; "tower_bft")]
+    #[test_case(true; "alpenglow")]
     #[tokio::test(flavor = "multi_thread")]
-    async fn test_get_blocks_leaves_out_slots_a_time_travel_skipped() {
-        let setup = TestSetup::new(SurfpoolFullRpc);
+    async fn test_get_blocks_leaves_out_slots_a_time_travel_skipped(alpenglow: bool) {
+        let features = if alpenglow {
+            surfpool_types::SvmFeatureConfig::new().enable(agave_feature_set::alpenglow::id())
+        } else {
+            surfpool_types::SvmFeatureConfig::new().disable(agave_feature_set::alpenglow::id())
+        };
+        let setup = TestSetup::new_with_features(SurfpoolFullRpc, features);
         let last_block = setup.context.svm_locker.with_svm_writer(|svm_writer| {
             svm_writer.confirm_current_block().unwrap();
             let last_block = svm_writer.get_latest_absolute_slot() - 1;
@@ -5621,8 +5658,9 @@ mod tests {
             .get_block_time(Some(setup.context.clone()), skipped)
             .await
             .unwrap_err();
-        // Not rooted yet: Agave's `BlockNotAvailable`.
-        assert_eq!(block_time.code.code(), -32004);
+        // Alpenglow has rooted the gap; TowerBFT still reports BlockNotAvailable.
+        let expected_error = if alpenglow { -32007 } else { -32004 };
+        assert_eq!(block_time.code.code(), expected_error);
         let block = setup
             .rpc
             .get_block(
@@ -5635,7 +5673,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert_eq!(block.code.code(), -32004);
+        assert_eq!(block.code.code(), expected_error);
     }
 
     // helper to insert blocks into the SVM at specific slots
@@ -6633,14 +6671,21 @@ mod tests {
 
     /// A validator answers these from the bank its commitment selects (`get_bank_with_config`),
     /// so the value and the context slot are the finalized bank's, not the tip's.
+    #[test_case(false; "tower_bft")]
+    #[test_case(true; "alpenglow")]
     #[tokio::test(flavor = "multi_thread")]
-    async fn reads_answer_from_the_slot_their_commitment_names() {
+    async fn reads_answer_from_the_slot_their_commitment_names(alpenglow: bool) {
         use crate::rpc::{
             bank_data::{BankData, SurfpoolBankDataRpc},
             minimal::{Minimal, SurfpoolMinimalRpc},
         };
 
-        let setup = TestSetup::new(SurfpoolFullRpc);
+        let features = if alpenglow {
+            surfpool_types::SvmFeatureConfig::new().enable(agave_feature_set::alpenglow::id())
+        } else {
+            surfpool_types::SvmFeatureConfig::new().disable(agave_feature_set::alpenglow::id())
+        };
+        let setup = TestSetup::new_with_features(SurfpoolFullRpc, features);
         let locker = &setup.context.svm_locker;
         for _ in 0..40 {
             locker.confirm_current_block(&None).await.unwrap();
@@ -6668,9 +6713,11 @@ mod tests {
             .rpc
             .is_blockhash_valid(ctx(), tip_blockhash.to_string(), finalized)
             .unwrap();
-        assert!(
-            !valid.value,
-            "the tip blockhash is not in the finalized bank"
+        assert_eq!(valid.context.slot, finalized_slot);
+        assert_eq!(valid.value, alpenglow);
+        assert_eq!(
+            locker.get_latest_absolute_slot() - finalized_slot,
+            if alpenglow { 1 } else { 31 }
         );
 
         let payer = Keypair::new();

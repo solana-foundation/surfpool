@@ -34,6 +34,11 @@ pub const RAYDIUM_CPMM_OVERRIDES_CONTENT: &str =
 pub const METEORA_DLMM_IDL_CONTENT: &str = include_str!("./protocols/meteora/dlmm/v1/idl.json");
 pub const METEORA_DLMM_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/meteora/dlmm/v1/overrides.yaml");
+
+pub const METEORA_DAMM_V2_IDL_CONTENT: &str =
+    include_str!("./protocols/meteora/damm-v2/v1/idl.json");
+pub const METEORA_DAMM_V2_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/meteora/damm-v2/v1/overrides.yaml");
 pub const KAMINO_V1_IDL_CONTENT: &str = include_str!("./protocols/kamino/v1/idl.json");
 pub const KAMINO_V1_OVERRIDES_CONTENT: &str = include_str!("./protocols/kamino/v1/overrides.yaml");
 
@@ -103,6 +108,10 @@ pub const PHOENIX_ETERNAL_IDL_CONTENT: &str =
 pub const PHOENIX_ETERNAL_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/phoenix-eternal/v1/overrides.yaml");
 
+pub const OPENBOOK_V2_IDL_CONTENT: &str = include_str!("./protocols/openbook/v2/idl.json");
+pub const OPENBOOK_V2_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/openbook/v2/overrides.yaml");
+
 /// Registry for managing override templates loaded from YAML files
 #[derive(Clone, Debug, Default)]
 pub struct TemplateRegistry {
@@ -170,6 +179,7 @@ impl TemplateRegistry {
         default.load_spl_token_overrides();
         default.load_pump_overrides();
         default.load_phoenix_overrides();
+        default.load_openbook_overrides();
         if let Err(e) = default.check_keep_alive_imports() {
             panic!("unable to load the override templates: {e}");
         }
@@ -292,6 +302,11 @@ impl TemplateRegistry {
             METEORA_DLMM_OVERRIDES_CONTENT,
             "meteora",
         );
+        self.load_protocol_overrides(
+            METEORA_DAMM_V2_IDL_CONTENT,
+            METEORA_DAMM_V2_OVERRIDES_CONTENT,
+            "meteora",
+        );
     }
 
     pub fn load_raydium_overrides(&mut self) {
@@ -401,6 +416,14 @@ impl TemplateRegistry {
             PHOENIX_ETERNAL_IDL_CONTENT,
             PHOENIX_ETERNAL_OVERRIDES_CONTENT,
             "phoenix-eternal",
+        );
+    }
+
+    pub fn load_openbook_overrides(&mut self) {
+        self.load_protocol_overrides(
+            OPENBOOK_V2_IDL_CONTENT,
+            OPENBOOK_V2_OVERRIDES_CONTENT,
+            "openbook",
         );
     }
 
@@ -912,14 +935,14 @@ templates:
         let registry = TemplateRegistry::new();
 
         // Pyth (1) + Chainlink (1) + Jupiter (1) + Raydium CLMM (3) + Raydium AMM v4 (3)
-        // + Raydium CPMM (2) + Meteora (2)
+        // + Raydium CPMM (2) + Meteora (DLMM 1, DAMM v2 2)
         // + Kamino (Lend 17, Scope 3, Farms 5, Swap 2, Vault 5, Liquidity 4 = 36)
         // + Whirlpool (2) + SPL Token (2) + Pump (2) + PumpSwap (3) + GoonFi (4) + HumidiFi (3)
-        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) = 91
+        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2) = 94
         assert_eq!(
             registry.count(),
-            91,
-            "Registry should load 91 templates total"
+            94,
+            "Registry should load 94 templates total"
         );
 
         assert!(registry.contains("pyth-price-feed-v2"));
@@ -939,8 +962,9 @@ templates:
         assert!(registry.contains("raydium-cpmm-pool-state"));
         assert!(registry.contains("raydium-cpmm-amm-config"));
 
-        assert!(registry.contains("meteora-dlmm-sol-usdc"));
-        assert!(registry.contains("meteora-dlmm-usdt-sol"));
+        assert!(registry.contains("meteora-dlmm-pool-state"));
+        assert!(registry.contains("meteora-damm-v2-pool-state"));
+        assert!(registry.contains("meteora-damm-v2-pool-fees"));
 
         assert!(registry.contains("kamino-reserve-state"));
         assert!(registry.contains("kamino-reserve-config"));
@@ -1042,6 +1066,9 @@ templates:
         assert!(registry.contains("phoenix-market-move"));
         assert!(registry.contains("phoenix-oracle-price"));
         assert!(registry.contains("phoenix-trader-collateral"));
+
+        assert!(registry.contains("openbook-v2-market-custom"));
+        assert!(registry.contains("openbook-v2-open-orders"));
     }
 
     #[test]
@@ -1518,6 +1545,13 @@ templates: []
             "Should have 4 GoonFi templates (price, band, size impact, vault)"
         );
 
+        let meteora_templates = registry.by_protocol("Meteora");
+        assert_eq!(
+            meteora_templates.len(),
+            3,
+            "Should have 3 Meteora templates (1 DLMM + 2 DAMM v2)"
+        );
+
         let kamino_templates = registry.by_protocol("kamino");
         assert_eq!(
             kamino_templates.len(),
@@ -1612,6 +1646,22 @@ templates: []
             19,
             "Should have 19 Phoenix Eternal templates"
         );
+
+        let openbook_templates = registry.by_protocol("OpenBook");
+        assert_eq!(
+            openbook_templates.len(),
+            2,
+            "Should have 2 OpenBook v2 templates (custom market + open orders)"
+        );
+        let openbook_accounts: BTreeSet<&str> = openbook_templates
+            .iter()
+            .map(|t| t.account_type.as_str())
+            .collect();
+        assert_eq!(
+            openbook_accounts,
+            BTreeSet::from(["Market", "OpenOrdersAccount"]),
+            "OpenBook v2 templates cover the Market and OpenOrdersAccount accounts"
+        );
     }
 
     #[test]
@@ -1648,7 +1698,7 @@ templates: []
     }
 
     #[test]
-    fn test_clock_sensitive_tag_marks_pyth_and_every_phoenix_template() {
+    fn test_clock_sensitive_tag_marks_pyth_and_every_phoenix_and_openbook_template() {
         let registry = TemplateRegistry::new();
         let tagged: Vec<&str> = registry
             .by_tags(&["clock-sensitive".to_string()])
@@ -1661,9 +1711,17 @@ templates: []
             !phoenix.is_empty(),
             "the Phoenix Eternal templates are registered"
         );
-        for template in std::iter::once("pyth-price-feed-v2")
-            .chain(phoenix.iter().map(|template| template.id.as_str()))
-        {
+        let openbook = registry.by_protocol("OpenBook");
+        assert!(
+            !openbook.is_empty(),
+            "the OpenBook v2 templates are registered"
+        );
+        for template in std::iter::once("pyth-price-feed-v2").chain(
+            phoenix
+                .iter()
+                .chain(openbook.iter())
+                .map(|template| template.id.as_str()),
+        ) {
             assert!(
                 tagged.contains(&template),
                 "{template} must be clock-sensitive"
@@ -1694,7 +1752,7 @@ templates: []
         assert!(ids.contains(&"jupiter-token-ledger-override".to_string()));
         assert!(ids.contains(&"pyth-price-feed-v2".to_string()));
         assert!(ids.contains(&"chainlink-data-feed".to_string()));
-        assert!(ids.contains(&"meteora-dlmm-sol-usdc".to_string()));
+        assert!(ids.contains(&"meteora-dlmm-pool-state".to_string()));
         assert!(ids.contains(&"kamino-reserve-state".to_string()));
         assert!(ids.contains(&"kamino-reserve-config".to_string()));
         assert!(ids.contains(&"kamino-obligation-health".to_string()));
@@ -1705,6 +1763,8 @@ templates: []
         assert!(ids.contains(&"kamino-farms-user-rewards".to_string()));
         assert!(ids.contains(&"whirlpool-pool-state".to_string()));
         assert!(ids.contains(&"whirlpools-config".to_string()));
+        assert!(ids.contains(&"openbook-v2-market-custom".to_string()));
+        assert!(ids.contains(&"openbook-v2-open-orders".to_string()));
     }
 
     #[test]
@@ -2229,6 +2289,54 @@ templates: []
         );
     }
 
+    /// OpenBook v2 markets are permissionless, so a pair has many: both templates take the account
+    /// from the caller, and the market template offers the oracle staleness window.
+    #[test]
+    fn test_openbook_v2_templates_take_the_account_from_the_caller() {
+        let registry = TemplateRegistry::new();
+
+        for (id, account_type) in [
+            ("openbook-v2-market-custom", "Market"),
+            ("openbook-v2-open-orders", "OpenOrdersAccount"),
+        ] {
+            let template = registry
+                .get(id)
+                .unwrap_or_else(|| panic!("template {} should exist", id));
+            assert_eq!(
+                template.account_type, account_type,
+                "{} should target a {}",
+                id, account_type
+            );
+            assert_eq!(
+                template.address,
+                AccountAddress::Pubkey(String::new()),
+                "{} should let the caller pick the account",
+                id
+            );
+        }
+
+        let market_paths: Vec<&str> = registry
+            .get("openbook-v2-market-custom")
+            .unwrap()
+            .properties
+            .iter()
+            .map(|p| p.path.as_str())
+            .collect();
+        assert_eq!(
+            market_paths,
+            [
+                "maker_fee",
+                "taker_fee",
+                "time_expiry",
+                "base_deposit_total",
+                "quote_deposit_total",
+                "fees_available",
+                "oracle_config.max_staleness_slots",
+            ],
+            "the market template's fields"
+        );
+    }
+
     /// These addresses are hardcoded facts about mainnet, so guard their shape and uniqueness.
     /// A liveness check would need network access.
     #[test]
@@ -2604,6 +2712,76 @@ templates: []
             assert_eq!(
                 import.address, expected,
                 "{template_id} keeps alive the oracle it writes or the one it is given"
+            );
+        }
+    }
+
+    #[test]
+    fn meteora_templates_expose_the_economic_levers() {
+        let registry = TemplateRegistry::new();
+
+        let template = registry
+            .get("meteora-dlmm-pool-state")
+            .expect("meteora-dlmm-pool-state should exist");
+        assert_eq!(template.account_type, "LbPair");
+        assert!(
+            !template.properties.iter().any(|p| p.path == "bin_step"),
+            "bin_step must not be exposed as a property"
+        );
+        // A price shock writes the same bin id into both, so they must share a type.
+        for path in ["active_id", "v_parameters.index_reference"] {
+            assert!(
+                template.properties.iter().any(|p| p.path == path),
+                "{path} must be exposed as a property"
+            );
+            let resolved =
+                surfpool_types::resolve_idl_type(template.idl(), &template.account_type, path)
+                    .unwrap_or_else(|e| panic!("{path} should resolve: {e}"));
+            assert_eq!(*resolved, anchor_lang_idl::types::IdlType::I32);
+        }
+
+        let damm = registry
+            .get("meteora-damm-v2-pool-state")
+            .expect("meteora-damm-v2-pool-state should exist");
+        assert_eq!(damm.account_type, "Pool");
+
+        let damm_fees = registry
+            .get("meteora-damm-v2-pool-fees")
+            .expect("meteora-damm-v2-pool-fees should exist");
+        assert_eq!(damm_fees.account_type, "Pool");
+        let path = "pool_fees.base_fee.base_fee_info.data";
+        let resolved =
+            surfpool_types::resolve_idl_type(damm_fees.idl(), &damm_fees.account_type, path)
+                .unwrap_or_else(|e| panic!("{path} should resolve: {e}"));
+        assert_eq!(
+            *resolved,
+            anchor_lang_idl::types::IdlType::Array(
+                Box::new(anchor_lang_idl::types::IdlType::U8),
+                anchor_lang_idl::types::IdlArrayLen::Value(32),
+            )
+        );
+
+        for property in template
+            .properties
+            .iter()
+            .chain(&damm.properties)
+            .chain(&damm_fees.properties)
+        {
+            assert!(
+                property
+                    .label
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty()),
+                "{} has no label",
+                property.path
+            );
+            assert!(
+                property
+                    .description
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty()),
+                "{} has no description",
+                property.path
             );
         }
     }

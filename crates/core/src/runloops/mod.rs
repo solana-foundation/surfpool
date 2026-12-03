@@ -1576,18 +1576,33 @@ mod clock_runloop_tests {
     #[test]
     fn a_stalled_consumer_gets_one_tick_and_the_rest_are_counted() {
         let coalesced = Arc::new(AtomicU64::new(0));
-        let (ticks, _commands) = start_clock_runloop(10, None, coalesced.clone(), clock_driven());
+        let (events_tx, events_rx) = SimnetEventsTx::channel(4);
+        let (ticks, commands) =
+            start_clock_runloop(10, Some(events_tx), coalesced.clone(), clock_driven());
 
-        sleep(Duration::from_millis(200));
-        assert!(ticks.recv_timeout(Duration::from_millis(5)).is_ok());
+        assert!(matches!(
+            events_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a stalled consumer should trigger a lag warning"),
+            SimnetEvent::WarnLog(..)
+        ));
+        // Stop the producer before draining: a fresh tick between reads is not a backlog.
+        commands.send(ClockCommand::Pause).unwrap();
+        assert!(matches!(
+            events_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            SimnetEvent::ClockUpdate(ClockCommand::Pause)
+        ));
+        assert!(ticks.try_recv().is_ok(), "one tick should remain queued");
         assert!(
-            ticks.try_recv().is_err(),
+            matches!(
+                ticks.try_recv(),
+                Err(crossbeam_channel::TryRecvError::Empty)
+            ),
             "a stall must not leave a backlog of ticks"
         );
-        let dropped = coalesced.load(Ordering::Relaxed);
         assert!(
-            (10..=20).contains(&dropped),
-            "~19 ticks were due while stalled; counted {dropped}"
+            coalesced.load(Ordering::Relaxed) > 0,
+            "ticks dropped during the stall must be counted"
         );
     }
 

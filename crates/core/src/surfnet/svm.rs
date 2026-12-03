@@ -8141,9 +8141,16 @@ mod tests {
     /// block it lands on is built on the last block, the skipped slots hold none, heights stay
     /// consecutive, and every block is rooted once and in order, the ones before the jump too.
     /// Two travels with no block between skip as one.
-    #[test]
-    fn time_travel_skips_the_slots_it_jumps() {
-        let (mut svm, _events_rx, geyser_rx) = SurfnetSvm::default();
+    #[test_case(false; "tower_bft")]
+    #[test_case(true; "alpenglow")]
+    fn time_travel_skips_the_slots_it_jumps(alpenglow: bool) {
+        let features = if alpenglow {
+            SvmFeatureConfig::new().enable(agave_feature_set::alpenglow::id())
+        } else {
+            SvmFeatureConfig::new().disable(agave_feature_set::alpenglow::id())
+        };
+        let (mut svm, _events_rx, geyser_rx) =
+            TestType::no_db().initialize_svm_with_features(features);
         let finalized_blocks = svm.subscribe_for_block_updates(
             CommitmentLevel::Finalized,
             None,
@@ -8167,6 +8174,12 @@ mod tests {
             [(landing, svm.latest_blockhash()), slot_hashes[1]]
         );
         assert_eq!(slot_hashes[1].0, last_block);
+        if alpenglow {
+            assert_eq!(
+                svm.slot_for_commitment(&CommitmentConfig::finalized()),
+                last_block
+            );
+        }
         for _ in 0..=svm.finalization_slot_threshold() {
             svm.confirm_current_block().unwrap();
         }
@@ -8209,13 +8222,18 @@ mod tests {
             .filter(|(slot, ..)| (last_block..=landing).contains(slot))
             .collect();
         let (last, before) = (last_block, last_block - 1);
-        let expected = [
+        let mut expected = vec![
             (last, "CreatedBank", Some(before)),
             (last, "Entry", None),
             (last, "Completed", None),
             (last, "BlockMeta", None),
             (last, "Processed", Some(before)),
             (last, "Confirmed", None),
+        ];
+        if alpenglow {
+            expected.push((last, "Rooted", Some(before)));
+        }
+        expected.extend([
             (last + 1, "CreatedBank", Some(last)),
             (last + 50, "CreatedBank", Some(last)),
             (landing, "CreatedBank", Some(last)),
@@ -8224,10 +8242,15 @@ mod tests {
             (landing, "BlockMeta", None),
             (landing, "Processed", Some(last)),
             (landing, "Confirmed", None),
-            (last, "Rooted", Some(before)),
-            (landing, "Rooted", Some(last)),
-        ]
-        .map(|(slot, status, parent)| (slot, status.to_string(), parent));
+        ]);
+        if !alpenglow {
+            expected.push((last, "Rooted", Some(before)));
+        }
+        expected.push((landing, "Rooted", Some(last)));
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(slot, status, parent)| (slot, status.to_string(), parent))
+            .collect();
         assert_eq!(lifecycle, expected);
         let finalized: Vec<Slot> = finalized_blocks
             .try_iter()
