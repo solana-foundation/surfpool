@@ -593,13 +593,13 @@ pub struct OverrideInstance {
     #[cfg_attr(feature = "ts-bindings", ts(as = "Option<bool>", optional))]
     pub fetch_before_use: bool,
     /// Keep-alive for the account this override writes. Absent, the template's keep-alive applies;
-    /// `[]` turns it off. Only `[]` is supported.
+    /// `[]` turns it off. Only `[]` is supported: any other value acts as if the field were absent.
     #[schemars(
-        description = "Optional. Omit it to keep the template's keep-alive. [] turns keep-alive off for the account this override writes, from this slot on, including keep-alive that earlier overrides started. Only [] is supported"
+        description = "Optional. Omit it to keep the template's keep-alive. [] turns keep-alive off for the account this override writes, from this slot on, including keep-alive that earlier overrides started. Only [] is supported; any other value acts as if the field were absent"
     )]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts-bindings", ts(type = "Array<unknown>", optional))]
-    pub keep_alive: Option<Vec<serde_json::Value>>,
+    #[cfg_attr(feature = "ts-bindings", ts(type = "unknown", optional))]
+    pub keep_alive: Option<serde_json::Value>,
     /// Account address to override - use pubkey for known addresses or pda for derived addresses
     #[schemars(
         description = "Account address: either {\"pubkey\": \"base58_address\"} or {\"pda\": {\"programId\": \"...\", \"seeds\": [...]}}"
@@ -620,6 +620,14 @@ impl OverrideInstance {
             keep_alive: None,
             account,
         }
+    }
+
+    /// Whether this override turns keep-alive off for the account it writes.
+    pub fn turns_keep_alive_off(&self) -> bool {
+        self.keep_alive
+            .as_ref()
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty)
     }
 
     pub fn with_values(mut self, values: HashMap<String, serde_json::Value>) -> Self {
@@ -2697,7 +2705,21 @@ templates:
         );
 
         let off = instance(Some(json!([])));
-        assert_eq!(off.keep_alive, Some(vec![]));
+        assert!(off.turns_keep_alive_off());
         assert_eq!(serde_json::to_value(&off).unwrap()["keepAlive"], json!([]));
+
+        assert!(!absent.turns_keep_alive_off());
+        for unsupported in [
+            json!(null),
+            json!(false),
+            json!({}),
+            json!("off"),
+            json!([{}]),
+        ] {
+            assert!(
+                !instance(Some(unsupported.clone())).turns_keep_alive_off(),
+                "{unsupported} must act as if the field were absent"
+            );
+        }
     }
 }

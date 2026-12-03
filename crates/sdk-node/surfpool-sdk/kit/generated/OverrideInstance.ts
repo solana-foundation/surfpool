@@ -38,9 +38,9 @@ enabled: boolean,
 fetchBeforeUse?: boolean, 
 /**
  * Keep-alive for the account this override writes. Absent, the template's keep-alive applies;
- * `[]` turns it off. Only `[]` is supported.
+ * `[]` turns it off. Only `[]` is supported: any other value acts as if the field were absent.
  */
-keepAlive?: Array<unknown>, 
+keepAlive?: unknown, 
 /**
  * Account address to override - use pubkey for known addresses or pda for derived addresses
  */
