@@ -10,6 +10,13 @@ use surfpool_types::{
 
 pub const PYTH_V2_IDL_CONTENT: &str = include_str!("./protocols/pyth/v2/idl.json");
 pub const PYTH_V2_OVERRIDES_CONTENT: &str = include_str!("./protocols/pyth/v2/overrides.yaml");
+pub const PYTH_V2_KEEP_ALIVE_CONTENT: &str = include_str!("./protocols/pyth/v2/keep-alive.yaml");
+pub const PYTH_CORE_COMPATIBLE_V2_IDL_CONTENT: &str =
+    include_str!("./protocols/pyth/core-compatible/v2/idl.json");
+pub const PYTH_CORE_COMPATIBLE_V2_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/pyth/core-compatible/v2/overrides.yaml");
+pub const PYTH_CORE_COMPATIBLE_V2_KEEP_ALIVE_CONTENT: &str =
+    include_str!("./protocols/pyth/core-compatible/v2/keep-alive.yaml");
 
 pub const CHAINLINK_V1_IDL_CONTENT: &str = include_str!("./protocols/chainlink/v1/idl.json");
 pub const CHAINLINK_V1_OVERRIDES_CONTENT: &str =
@@ -278,6 +285,20 @@ impl TemplateRegistry {
 
     pub fn load_pyth_overrides(&mut self) {
         self.load_protocol_overrides(PYTH_V2_IDL_CONTENT, PYTH_V2_OVERRIDES_CONTENT, "pyth");
+        let idl = serde_json::from_str(PYTH_V2_IDL_CONTENT).expect("pyth idl");
+        self.load_keep_alive(Some(idl), PYTH_V2_KEEP_ALIVE_CONTENT, "pyth");
+        self.load_protocol_overrides(
+            PYTH_CORE_COMPATIBLE_V2_IDL_CONTENT,
+            PYTH_CORE_COMPATIBLE_V2_OVERRIDES_CONTENT,
+            "pyth-core-compatible",
+        );
+        let idl = serde_json::from_str(PYTH_CORE_COMPATIBLE_V2_IDL_CONTENT)
+            .expect("pyth core compatible idl");
+        self.load_keep_alive(
+            Some(idl),
+            PYTH_CORE_COMPATIBLE_V2_KEEP_ALIVE_CONTENT,
+            "pyth-core-compatible",
+        );
     }
 
     pub fn load_chainlink_overrides(&mut self) {
@@ -934,18 +955,19 @@ templates:
     fn test_registry_loads_all_protocols() {
         let registry = TemplateRegistry::new();
 
-        // Pyth (1) + Chainlink (1) + Jupiter (1) + Raydium CLMM (3) + Raydium AMM v4 (3)
+        // Pyth (2) + Chainlink (1) + Jupiter (1) + Raydium CLMM (3) + Raydium AMM v4 (3)
         // + Raydium CPMM (2) + Meteora (DLMM 1, DAMM v2 2)
         // + Kamino (Lend 17, Scope 3, Farms 5, Swap 2, Vault 5, Liquidity 4 = 36)
         // + Whirlpool (2) + SPL Token (2) + Pump (2) + PumpSwap (3) + GoonFi (4) + HumidiFi (3)
-        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2) = 94
+        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2) = 95
         assert_eq!(
             registry.count(),
-            94,
-            "Registry should load 94 templates total"
+            95,
+            "Registry should load 95 templates total"
         );
 
         assert!(registry.contains("pyth-price-feed-v2"));
+        assert!(registry.contains("pyth-core-compatible-price-feed-v2"));
 
         assert!(registry.contains("chainlink-data-feed"));
 
@@ -1520,7 +1542,7 @@ templates: []
         let registry = TemplateRegistry::new();
 
         let pyth_templates = registry.by_protocol("Pyth");
-        assert_eq!(pyth_templates.len(), 1, "Should have 1 Pyth template");
+        assert_eq!(pyth_templates.len(), 2, "Should have 2 Pyth templates");
 
         let chainlink_templates = registry.by_protocol("Chainlink");
         assert_eq!(
@@ -1671,8 +1693,8 @@ templates: []
         let oracle_templates = registry.by_tags(&[vec!["oracle".to_string()]].concat());
         assert_eq!(
             oracle_templates.len(),
-            7,
-            "Should find 7 oracle templates (Pyth + Chainlink + 3 Kamino Scope + 1 GoonFi + 1 SolFi)"
+            8,
+            "Should find 8 oracle templates (2 Pyth + Chainlink + 3 Kamino Scope + 1 GoonFi + 1 SolFi)"
         );
 
         let rewards_templates = registry.by_tags(&[vec!["rewards".to_string()]].concat());
@@ -1716,12 +1738,15 @@ templates: []
             !openbook.is_empty(),
             "the OpenBook v2 templates are registered"
         );
-        for template in std::iter::once("pyth-price-feed-v2").chain(
-            phoenix
-                .iter()
-                .chain(openbook.iter())
-                .map(|template| template.id.as_str()),
-        ) {
+        for template in ["pyth-price-feed-v2", "pyth-core-compatible-price-feed-v2"]
+            .into_iter()
+            .chain(
+                phoenix
+                    .iter()
+                    .chain(openbook.iter())
+                    .map(|template| template.id.as_str()),
+            )
+        {
             assert!(
                 tagged.contains(&template),
                 "{template} must be clock-sensitive"
@@ -1751,6 +1776,7 @@ templates: []
         assert!(ids.contains(&"raydium-amm-pool-state".to_string()));
         assert!(ids.contains(&"jupiter-token-ledger-override".to_string()));
         assert!(ids.contains(&"pyth-price-feed-v2".to_string()));
+        assert!(ids.contains(&"pyth-core-compatible-price-feed-v2".to_string()));
         assert!(ids.contains(&"chainlink-data-feed".to_string()));
         assert!(ids.contains(&"meteora-dlmm-pool-state".to_string()));
         assert!(ids.contains(&"kamino-reserve-state".to_string()));
@@ -1987,6 +2013,66 @@ templates: []
             &12_500_000_000_000_000_000i128.to_le_bytes()
         );
         assert_eq!(&forged[224..240], &[0; 16]);
+    }
+
+    #[test]
+    fn test_pyth_core_compatible_price_feed_takes_a_caller_selected_account() {
+        let registry = TemplateRegistry::new();
+        let template = registry.get("pyth-core-compatible-price-feed-v2").unwrap();
+
+        assert_eq!(
+            template.idl().address,
+            "rec2HHDDnjLfj4kE7VyEtFA1HPGQLK33259532cRyHp"
+        );
+        assert_eq!(
+            template.address,
+            AccountAddress::Pubkey(String::new()),
+            "the price account must be chosen by the caller"
+        );
+        assert!(
+            template.constants.is_empty(),
+            "the template must not embed a feed catalog"
+        );
+        assert!(
+            template.llm_context.as_deref().is_some_and(
+                |context| context.contains("rec2HHDDnjLfj4kE7VyEtFA1HPGQLK33259532cRyHp")
+            ),
+            "the template must say which receiver owns its accounts"
+        );
+    }
+
+    #[test]
+    fn pyth_price_feeds_keep_their_price_published() {
+        let registry = TemplateRegistry::new();
+        for (id, publication) in [
+            ("pyth-price-feed-v2", "pyth-price-publication"),
+            (
+                "pyth-core-compatible-price-feed-v2",
+                "pyth-core-compatible-price-publication",
+            ),
+        ] {
+            let template = registry.get(id).unwrap();
+            let [import] = template.keep_alive.as_slice() else {
+                panic!("{id} must keep its price published");
+            };
+            assert_eq!(import.template, publication, "{id}");
+            assert_eq!(
+                import.address,
+                surfpool_types::KeepAliveAddress::Override,
+                "{id} must keep the price account it writes published"
+            );
+            let mut paths: Vec<&str> = import.values.keys().map(String::as_str).collect();
+            paths.sort();
+            assert_eq!(
+                paths,
+                ["posted_slot", "price_message.publish_time"],
+                "{id} must leave the scenario's price alone"
+            );
+            assert!(
+                !registry.contains(publication),
+                "{publication} is never listed"
+            );
+        }
     }
 
     #[test]
