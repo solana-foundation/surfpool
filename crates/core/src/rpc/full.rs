@@ -4,7 +4,7 @@ use itertools::Itertools;
 use jsonrpc_core::{BoxFuture, Error, Result};
 use jsonrpc_derive::rpc;
 use litesvm::types::{FailedTransactionMetadata, SimulatedTransactionInfo, TransactionMetadata};
-use solana_account::Account;
+use solana_account::ReadableAccount;
 use solana_account_decoder::{
     UiAccount, parse_account_data::SplTokenAdditionalDataV2,
     parse_token::token_amount_to_ui_amount_v3,
@@ -2028,7 +2028,11 @@ impl Full for SurfpoolFullRpc {
                     let tx_message = tx.message.clone();
                     let before = transaction_pubkeys
                         .iter()
-                        .map(|pubkey| svm_reader.get_account(pubkey))
+                        .map(|pubkey| {
+                            svm_reader
+                                .get_account(pubkey)
+                                .map(|account| account.as_ref().map(SimulationAccountSnapshot::new))
+                        })
                         .collect::<SurfpoolResult<Vec<_>>>()?;
                     let simulation = svm_reader.simulate_transaction(tx, config.sig_verify);
                     let balances = simulation_balances(
@@ -2703,6 +2707,31 @@ impl Full for SurfpoolFullRpc {
     }
 }
 
+#[derive(Clone)]
+struct SimulationAccountSnapshot {
+    lamports: u64,
+    owner: Pubkey,
+    data: Vec<u8>,
+}
+
+impl SimulationAccountSnapshot {
+    fn new(account: &impl ReadableAccount) -> Self {
+        Self {
+            lamports: account.lamports(),
+            owner: *account.owner(),
+            data: if is_token_program(account.owner()) {
+                account.data().to_vec()
+            } else {
+                vec![]
+            },
+        }
+    }
+}
+
+fn is_token_program(key: &Pubkey) -> bool {
+    *key == spl_token_interface::id() || *key == spl_token_2022_interface::id()
+}
+
 struct SimulationBalances {
     pre: Vec<u64>,
     post: Vec<u64>,
@@ -2714,7 +2743,7 @@ fn simulation_balances(
     svm: &SurfnetSvm,
     message: &VersionedMessage,
     pubkeys: &[Pubkey],
-    before: &[Option<Account>],
+    before: &[Option<SimulationAccountSnapshot>],
     simulation: &std::result::Result<SimulatedTransactionInfo, FailedTransactionMetadata>,
 ) -> SurfpoolResult<Option<SimulationBalances>> {
     // solana-rpc 4.3.0 verifies signatures before entering bank simulation.
@@ -2722,7 +2751,7 @@ fn simulation_balances(
         return Ok(None);
     }
 
-    let lamports = |accounts: &[Option<Account>]| {
+    let lamports = |accounts: &[Option<SimulationAccountSnapshot>]| {
         accounts
             .iter()
             .map(|account| account.as_ref().map_or(0, |account| account.lamports))
@@ -2735,7 +2764,7 @@ fn simulation_balances(
             let mut after = before.to_vec();
             for (pubkey, account) in &info.post_accounts {
                 if let Some(index) = pubkeys.iter().position(|key| key == pubkey) {
-                    after[index] = Some(account.clone().into());
+                    after[index] = Some(SimulationAccountSnapshot::new(account));
                 }
             }
             (
@@ -2786,10 +2815,8 @@ fn simulation_token_balances(
     svm: &SurfnetSvm,
     message: &VersionedMessage,
     pubkeys: &[Pubkey],
-    accounts: &[Option<Account>],
+    accounts: &[Option<SimulationAccountSnapshot>],
 ) -> SurfpoolResult<Vec<UiTransactionTokenBalance>> {
-    let is_token_program =
-        |key: &Pubkey| *key == spl_token_interface::id() || *key == spl_token_2022_interface::id();
     // Match Agave's collector, including token program keys resolved through ALTs.
     if !pubkeys.iter().any(is_token_program) {
         return Ok(vec![]);
@@ -2821,7 +2848,10 @@ fn simulation_token_balances(
         // over the live SVM, which deliberately contains none of its effects.
         let mint = match pubkeys.iter().position(|key| *key == mint_key) {
             Some(index) => accounts[index].clone(),
-            None => svm.get_account(&mint_key)?,
+            None => svm
+                .get_account(&mint_key)?
+                .as_ref()
+                .map(SimulationAccountSnapshot::new),
         };
         let Some(mint) = mint else { continue };
         if mint.lamports == 0 || mint.owner != account.owner {
@@ -4151,12 +4181,12 @@ mod tests {
         .pack_into_slice(&mut mint_data);
         let token = TokenAccount::new(&token_program, owner, mint, None);
         let account = |data| {
-            Some(Account {
+            Some(SimulationAccountSnapshot::new(&Account {
                 lamports: LAMPORTS_PER_SOL,
                 owner: token_program,
                 data,
                 ..Account::default()
-            })
+            }))
         };
         let accounts = [account(token.pack_into_vec()), account(mint_data), None];
         setup.context.svm_locker.with_svm_reader(|svm| {
