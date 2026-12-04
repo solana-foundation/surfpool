@@ -46,7 +46,7 @@ use super::{
     RunloopContext, State, SurfnetRpcContext,
     utils::{
         decode_and_deserialize, decode_rpc_versioned_transaction, into_versioned_transaction,
-        verify_and_parse_signatures_for_address_params, verify_pubkey,
+        verify_and_parse_signatures_for_address_params, verify_pubkey, verify_pubkeys,
     },
 };
 use crate::{
@@ -2002,24 +2002,26 @@ impl Full for SurfpoolFullRpc {
             );
             // Agave answers a requested account the transaction does not write from the bank, so
             // the requested accounts are loaded too: a forked surfnet fetches them like the
-            // transaction's own.
-            let observed_pubkeys: Vec<Option<Pubkey>> = config
-                .accounts
-                .as_ref()
-                .map(|accounts| {
-                    accounts
-                        .addresses
-                        .iter()
-                        .map(|address| Pubkey::from_str(address).ok())
-                        .collect()
-                })
-                .unwrap_or_default();
-            let mut pubkeys_to_load = transaction_pubkeys.clone();
-            for pubkey in observed_pubkeys.iter().flatten() {
-                if !pubkeys_to_load.contains(pubkey) {
-                    pubkeys_to_load.push(*pubkey);
+            // transaction's own. As in Agave, there can be no more of them than the transaction
+            // has accounts, and each must be a valid address.
+            let observed_pubkeys = match config.accounts.as_ref() {
+                Some(accounts) => {
+                    let number_of_accounts = transaction_pubkeys.len();
+                    if accounts.addresses.len() > number_of_accounts {
+                        return Err(Error::invalid_params(format!(
+                            "Too many accounts provided; max {number_of_accounts}"
+                        )));
+                    }
+                    verify_pubkeys(&accounts.addresses)?
                 }
-            }
+                None => vec![],
+            };
+            let pubkeys_to_load: Vec<Pubkey> = transaction_pubkeys
+                .iter()
+                .chain(&observed_pubkeys)
+                .copied()
+                .unique()
+                .collect();
 
             svm_locker
                 .get_multiple_accounts(&remote_ctx, &pubkeys_to_load, None)
@@ -2091,13 +2093,10 @@ impl Full for SurfpoolFullRpc {
                         .transpose()?;
                     // The simulation writes nothing back, so this is also the post-simulation
                     // state of every requested account the transaction does not write.
-                    let mut observed_state = Vec::with_capacity(observed_pubkeys.len());
-                    for pubkey in observed_pubkeys.iter() {
-                        observed_state.push(match pubkey {
-                            Some(pubkey) => svm_reader.get_account(pubkey)?,
-                            None => None,
-                        });
-                    }
+                    let observed_state = observed_pubkeys
+                        .iter()
+                        .map(|pubkey| svm_reader.get_account(pubkey))
+                        .collect::<SurfpoolResult<Vec<_>>>()?;
                     Ok::<_, jsonrpc_core::Error>((
                         read,
                         replacement_blockhash,
@@ -2135,13 +2134,12 @@ impl Full for SurfpoolFullRpc {
                             }
                             // post_accounts holds only the accounts the transaction writes.
                             if ui_account.is_none()
-                                && let (Some(pubkey), Some(account)) =
-                                    (observed_pubkeys[idx], observed_state[idx].as_ref())
+                                && let Some(account) = observed_state[idx].as_ref()
                             {
                                 ui_account = Some(
                                     svm_locker
                                         .account_to_rpc_keyed_account(
-                                            &pubkey,
+                                            &observed_pubkeys[idx],
                                             account,
                                             &RpcAccountInfoConfig::default(),
                                             None,
@@ -4234,6 +4232,52 @@ mod tests {
             .as_ref()
             .expect("an account the transaction does not name");
         assert_eq!(clock.owner, solana_sdk_ids::sysvar::id().to_string());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn simulate_transaction_rejects_requested_accounts_as_agave_does() {
+        let payer = Keypair::new();
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let recent_blockhash = setup
+            .context
+            .svm_locker
+            .with_svm_reader(|svm_reader| svm_reader.latest_blockhash());
+        // Three accounts: the payer, the recipient and the System program.
+        let tx = build_legacy_transaction(
+            &payer.pubkey(),
+            &[&payer.insecure_clone()],
+            &[system_instruction::transfer(
+                &payer.pubkey(),
+                &Pubkey::new_unique(),
+                LAMPORTS_PER_SOL,
+            )],
+            &recent_blockhash,
+        );
+        let data = bs58::encode(wincode::serialize(&tx).unwrap()).into_string();
+        let simulate = |addresses: Vec<String>| {
+            setup.rpc.simulate_transaction(
+                Some(setup.context.clone()),
+                data.clone(),
+                Some(RpcSimulateTransactionConfig {
+                    accounts: Some(RpcSimulateTransactionAccountsConfig {
+                        encoding: None,
+                        addresses,
+                    }),
+                    ..RpcSimulateTransactionConfig::default()
+                }),
+            )
+        };
+
+        let err = simulate(vec![system_program::id().to_string(); 4])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, jsonrpc_core::ErrorCode::InvalidParams);
+        assert_eq!(err.message, "Too many accounts provided; max 3");
+
+        let err = simulate(vec!["not-an-address".to_string()])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, jsonrpc_core::ErrorCode::InvalidParams);
     }
 
     #[tokio::test(flavor = "multi_thread")]
