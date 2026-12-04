@@ -10,5 +10,6 @@
 
 pub mod meteora;
 pub mod pancakeswap;
+pub mod pyth;
 pub mod raydium;
 pub mod whirlpool;
