@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796348648187,
+  "lastUpdate": 1796349794608,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -959,6 +959,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2298.89126970985,
             "range": "2283.2..2300.4",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "oscurocalma@gmail.com",
+            "name": "failfmi",
+            "username": "failfmi"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1b4cea4b9dca00c34db70f3b9d60abd43dd2ab82",
+          "message": "chore(scenarios): remove Switchboard (#986)",
+          "timestamp": "2026-12-03T20:58:21-05:00",
+          "tree_id": "5532599b39f889193d4977da5676268b51309ee7",
+          "url": "https://github.com/solana-foundation/surfpool/commit/1b4cea4b9dca00c34db70f3b9d60abd43dd2ab82"
+        },
+        "date": 1796349793451,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 100.1,
+            "range": "100.1..100.4",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 61563.2,
+            "range": "60510.5..62966.9",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2284.4,
+            "range": "2263.6..2331.5",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2224.275867062671,
+            "range": "2203.5..2269.6",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2357.4,
+            "range": "2348.1..2378.0",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2295.51913560497,
+            "range": "2287.8..2318.9",
             "unit": "tx/s"
           }
         ]
