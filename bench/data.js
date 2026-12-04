@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796349794608,
+  "lastUpdate": 1796350297341,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -1019,6 +1019,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2295.51913560497,
             "range": "2287.8..2318.9",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "102983346+92Infinitus92@users.noreply.github.com",
+            "name": "Georgi Petroff",
+            "username": "92Infinitus92"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6dfbb1337f950ba58c4ef0ca04b63733ffec892c",
+          "message": "feat(scenarios): let an override turn keep-alive off with an empty keepAlive (#989)",
+          "timestamp": "2026-12-03T21:07:00-05:00",
+          "tree_id": "2610b9f3361c1310bab96c2e1d1f0a56e7b74d22",
+          "url": "https://github.com/solana-foundation/surfpool/commit/6dfbb1337f950ba58c4ef0ca04b63733ffec892c"
+        },
+        "date": 1796350296168,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.4,
+            "range": "97.7..98.9",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 61870.1,
+            "range": "54254.9..64996.3",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2327,
+            "range": "2322.2..2332.2",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2270.1080053827495,
+            "range": "2263.9..2272.3",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2417.8,
+            "range": "2379.8..2451.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2366.3391123425813,
+            "range": "2319.5..2399.2",
             "unit": "tx/s"
           }
         ]
