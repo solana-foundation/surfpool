@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.10.0](https://github.com/solana-foundation/surfpool/compare/v1.9.0...v1.10.0) (2026-12-04)
+
+
+### Features
+
+* **core:** surfnet_setMint cheatcode with confidential-transfer config ([#827](https://github.com/solana-foundation/surfpool/issues/827)) ([22ed7dd](https://github.com/solana-foundation/surfpool/commit/22ed7ddaeda0654954b9dd9be8ad31be788d4c7b))
+* **scenarios:** let an override turn keep-alive off with an empty keepAlive ([#989](https://github.com/solana-foundation/surfpool/issues/989)) ([6dfbb13](https://github.com/solana-foundation/surfpool/commit/6dfbb1337f950ba58c4ef0ca04b63733ffec892c))
+* **scenarios:** rework Raydium AMM v4 and CLMM and add CPMM support - state templates by pool address ([#985](https://github.com/solana-foundation/surfpool/issues/985)) ([bee0a9c](https://github.com/solana-foundation/surfpool/commit/bee0a9cfc1c9d4cee2ce34a7881e8c898c8b32f0))
+
+
+### Bug Fixes
+
+* **core:** align simulation metadata with Agave behavior ([#991](https://github.com/solana-foundation/surfpool/issues/991)) ([9c37db0](https://github.com/solana-foundation/surfpool/commit/9c37db02e9e254a8830310e0203144acb9104ea0))
+* **rpc:** return available transaction simulation metadata ([#869](https://github.com/solana-foundation/surfpool/issues/869)) ([57005de](https://github.com/solana-foundation/surfpool/commit/57005de067b478fc26ffafcffdab7886787afe3b))
+
 ## [1.9.0](https://github.com/solana-foundation/surfpool/compare/v1.8.0...v1.9.0) (2026-12-02)
 
 
