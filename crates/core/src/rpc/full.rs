@@ -1,5 +1,6 @@
 use std::str::FromStr;
 
+use agave_feature_set::{FeatureSet, upgrade_bpf_stake_program_to_v5};
 use itertools::Itertools;
 use jsonrpc_core::{BoxFuture, Error, Result};
 use jsonrpc_derive::rpc;
@@ -2577,10 +2578,10 @@ impl Full for SurfpoolFullRpc {
             commitment: CommitmentLevel::Processed,
         });
 
-        let read = meta
-            .get_svm_locker()?
-            .read_slot(Some(commitment_config), config.min_context_slot)?;
-        Ok(read.respond(0))
+        meta.get_svm_locker()?.with_svm_reader(|svm_reader| {
+            let read = svm_reader.read_slot(Some(commitment_config), config.min_context_slot)?;
+            Ok(read.respond(minimum_stake_delegation(&svm_reader.feature_set)))
+        })
     }
 
     fn get_recent_prioritization_fees(
@@ -2881,6 +2882,16 @@ fn simulation_token_balances(
         );
     }
     Ok(balances)
+}
+
+/// The minimum stake delegation, as Agave's `stake_utils::get_minimum_delegation`
+/// reports it: one SOL once the v5 stake program is live, one lamport before it.
+fn minimum_stake_delegation(feature_set: &FeatureSet) -> u64 {
+    if feature_set.is_active(&upgrade_bpf_stake_program_to_v5::id()) {
+        1_000_000_000
+    } else {
+        1
+    }
 }
 
 fn get_simulate_transaction_result(
@@ -7032,7 +7043,8 @@ mod tests {
 
         assert_eq!(result, expected_slot);
         assert_eq!(stake_min_delegation.context.slot, expected_slot);
-        assert_eq!(stake_min_delegation.value, 0); // minimum delegation
+        // The mainnet feature set activates the v5 stake program, so one SOL.
+        assert_eq!(stake_min_delegation.value, 1_000_000_000);
     }
 
     #[test]
@@ -7102,7 +7114,8 @@ mod tests {
 
         assert_eq!(result, expected_slot);
         assert_eq!(stake_min_delegation.context.slot, expected_slot);
-        assert_eq!(stake_min_delegation.value, 0); // minimum delegation
+        // The mainnet feature set activates the v5 stake program, so one SOL.
+        assert_eq!(stake_min_delegation.value, 1_000_000_000);
     }
 
     #[test]
@@ -7129,7 +7142,23 @@ mod tests {
         });
 
         assert_eq!(result.context.slot, expected_slot);
-        assert_eq!(result.value, 0);
+        assert_eq!(result.value, 1_000_000_000);
+    }
+
+    #[test]
+    fn test_get_stake_minimum_delegation_without_v5_stake_program() {
+        let setup = TestSetup::new_with_features(
+            SurfpoolFullRpc,
+            surfpool_types::SvmFeatureConfig::new()
+                .disable(agave_feature_set::upgrade_bpf_stake_program_to_v5::id()),
+        );
+
+        let result = setup
+            .rpc
+            .get_stake_minimum_delegation(Some(setup.context.clone()), None)
+            .unwrap();
+
+        assert_eq!(result.value, 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]
