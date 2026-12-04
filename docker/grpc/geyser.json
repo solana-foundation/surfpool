@@ -1,5 +1,5 @@
 {
-  "libpath": "/opt/yellowstone/libyellowstone_grpc_geyser.so",
+  "libpath": "libyellowstone_grpc_geyser.so",
   "grpc": {
     "listen": [{ "address": "0.0.0.0:10000" }],
     "channel_capacity": 4096,
