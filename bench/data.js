@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796356625595,
+  "lastUpdate": 1796393522498,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -1199,6 +1199,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2301.256016090278,
             "range": "2250.2..2306.0",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "micaiahreid@gmail.com",
+            "name": "Micaiah Reid",
+            "username": "MicaiahReid"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9c37db02e9e254a8830310e0203144acb9104ea0",
+          "message": "fix(core): align simulation metadata with Agave behavior (#991)",
+          "timestamp": "2026-12-04T09:07:26-05:00",
+          "tree_id": "0b3dcfa048695f237c6f0b76dfa874a7738e9520",
+          "url": "https://github.com/solana-foundation/surfpool/commit/9c37db02e9e254a8830310e0203144acb9104ea0"
+        },
+        "date": 1796393521555,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.9,
+            "range": "98.0..99.6",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 62263.8,
+            "range": "60956.6..63558.5",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2331.6,
+            "range": "2264.1..2341.1",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2274.9218448409774,
+            "range": "2204.1..2281.0",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2359.3,
+            "range": "2289.7..2379.5",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2301.7009371296003,
+            "range": "2233.4..2313.5",
             "unit": "tx/s"
           }
         ]
