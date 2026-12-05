@@ -122,17 +122,20 @@ fn terminating_surfpool_build_terminates_the_builder() {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     let builder_pid = loop {
-        if let Ok(pid) = fs::read_to_string(&pid_file) {
-            break pid.trim().to_string();
+        if let Ok(contents) = fs::read_to_string(&pid_file)
+            && contents.ends_with('\n')
+            && let Ok(pid) = contents.trim_end().parse::<u32>()
+        {
+            break pid;
         }
         assert!(Instant::now() < deadline, "builder did not start");
         thread::sleep(Duration::from_millis(10));
     };
 
-    let surfpool_pid = child.id().to_string();
+    let surfpool_pid = child.id();
     assert!(
         Command::new("/bin/kill")
-            .args(["-TERM", &surfpool_pid])
+            .args(["-TERM", &surfpool_pid.to_string()])
             .status()
             .unwrap()
             .success()
@@ -147,14 +150,14 @@ fn terminating_surfpool_build_terminates_the_builder() {
     }
 
     let builder_is_running = Command::new("/bin/kill")
-        .args(["-0", &builder_pid])
+        .args(["-0", &builder_pid.to_string()])
         .stderr(Stdio::null())
         .status()
         .unwrap()
         .success();
     if builder_is_running {
         let _ = Command::new("/bin/kill")
-            .args(["-KILL", &builder_pid])
+            .args(["-KILL", &builder_pid.to_string()])
             .status();
     }
 
