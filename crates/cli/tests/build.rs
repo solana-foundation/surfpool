@@ -3,7 +3,9 @@
 use std::{
     fs,
     os::unix::fs::PermissionsExt,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use tempfile::TempDir;
@@ -58,11 +60,6 @@ fn build_reports_a_cargo_build_sbf_failure() {
     let output = surfpool_build(&path, &project, &[]);
 
     assert_eq!(output.status.code(), Some(42));
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("cargo-build-sbf failed with exit status: 42"),
-        "{output:?}"
-    );
 }
 
 #[test]
@@ -101,4 +98,66 @@ fn build_finds_cargo_build_sbf_in_cargo_home_without_updating_path() {
     let output = surfpool_build(&path, &project, &[]);
 
     assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn terminating_surfpool_build_terminates_the_builder() {
+    let path = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    let pid_file = path.path().join("builder.pid");
+    fake_cargo_build_sbf(
+        &path,
+        &format!(
+            "#!/bin/sh\ntrap 'exit 0' TERM\necho $$ > '{}'\nwhile :; do :; done\n",
+            pid_file.display()
+        ),
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_surfpool"))
+        .arg("build")
+        .current_dir(project.path())
+        .env("PATH", path.path())
+        .env("CARGO_HOME", path.path().join("cargo-home"))
+        .spawn()
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let builder_pid = loop {
+        if let Ok(pid) = fs::read_to_string(&pid_file) {
+            break pid.trim().to_string();
+        }
+        assert!(Instant::now() < deadline, "builder did not start");
+        thread::sleep(Duration::from_millis(10));
+    };
+
+    let surfpool_pid = child.id().to_string();
+    assert!(
+        Command::new("/bin/kill")
+            .args(["-TERM", &surfpool_pid])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "surfpool build did not terminate"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+
+    let builder_is_running = Command::new("/bin/kill")
+        .args(["-0", &builder_pid])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    if builder_is_running {
+        let _ = Command::new("/bin/kill")
+            .args(["-KILL", &builder_pid])
+            .status();
+    }
+
+    assert_eq!(builder_pid, surfpool_pid, "builder was not exec'd in place");
+    assert!(!builder_is_running, "builder survived SIGTERM");
 }

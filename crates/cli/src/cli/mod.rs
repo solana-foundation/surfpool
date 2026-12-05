@@ -1075,16 +1075,48 @@ fn handle_command(opts: Opts, ctx: &Context) -> Result<(), String> {
     }
 }
 
+fn cargo_build_sbf_in_cargo_home() -> PathBuf {
+    env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(get_home_dir()).join(".cargo"))
+        .join("bin")
+        .join(format!("cargo-build-sbf{}", env::consts::EXE_SUFFIX))
+}
+
+#[cfg(unix)]
+fn handle_build_command(cmd: BuildCommand) -> Result<(), String> {
+    let error = exec_cargo_build_sbf("cargo-build-sbf", &cmd.cargo_args);
+    let error = if error.kind() == std::io::ErrorKind::NotFound {
+        exec_cargo_build_sbf(cargo_build_sbf_in_cargo_home(), &cmd.cargo_args)
+    } else {
+        error
+    };
+
+    Err(build_sbf_start_error(error))
+}
+
+#[cfg(unix)]
+fn exec_cargo_build_sbf(
+    executable: impl AsRef<std::ffi::OsStr>,
+    cargo_args: &[String],
+) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+
+    process::Command::new(executable)
+        .args(cargo_args)
+        .stdin(process::Stdio::inherit())
+        .stdout(process::Stdio::inherit())
+        .stderr(process::Stdio::inherit())
+        .exec()
+}
+
+#[cfg(not(unix))]
 fn handle_build_command(cmd: BuildCommand) -> Result<(), String> {
     let status = match run_cargo_build_sbf("cargo-build-sbf", &cmd.cargo_args) {
         Ok(status) => status,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let cargo_build_sbf = env::var_os("CARGO_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from(get_home_dir()).join(".cargo"))
-                .join("bin")
-                .join(format!("cargo-build-sbf{}", env::consts::EXE_SUFFIX));
-            run_cargo_build_sbf(cargo_build_sbf, &cmd.cargo_args).map_err(build_sbf_start_error)?
+            run_cargo_build_sbf(cargo_build_sbf_in_cargo_home(), &cmd.cargo_args)
+                .map_err(build_sbf_start_error)?
         }
         Err(e) => return Err(build_sbf_start_error(e)),
     };
@@ -1097,6 +1129,7 @@ fn handle_build_command(cmd: BuildCommand) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(not(unix))]
 fn run_cargo_build_sbf(
     executable: impl AsRef<std::ffi::OsStr>,
     cargo_args: &[String],
