@@ -1,0 +1,50 @@
+name: Forecast scenario replay
+
+on:
+  pull_request:
+    paths:
+      - 'crates/core/src/scenarios/**'
+      - 'crates/types/src/scenarios.rs'
+      - '.github/workflows/forecast.yml'
+      - 'Cargo.lock'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/core/src/scenarios/**'
+      - 'crates/types/src/scenarios.rs'
+      - '.github/workflows/forecast.yml'
+      - 'Cargo.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev clang libclang-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install transaction encoder
+        run: python -m pip install solders==0.29.0
+      - name: Test scenario registry and encodings
+        run: cargo test -p surfpool-core --lib scenario
+      - name: Build the branch being tested
+        run: cargo build -p surfpool-cli --bin surfpool
+      - name: Replay authentic oracle reports and scenario overrides offline
+        run: >-
+          python crates/core/src/scenarios/protocols/jupiter/forecast/tests/replay.py
+          --surfpool "$PWD/target/debug/surfpool" --output forecast-results.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forecast-results
+          path: forecast-results.json
+          if-no-files-found: error
