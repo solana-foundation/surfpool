@@ -1,0 +1,154 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["solders==0.29.0"]
+# ///
+"""Run two isolated offline issuer lifecycles and require identical results."""
+
+import argparse
+import gzip
+import json
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+from pathlib import Path
+
+from harness import Harness
+
+DIRECTORY = Path(__file__).resolve().parent
+# Fixture JSON is 2.9 MiB uncompressed; reject accidental oversized replacements.
+SNAPSHOT_BYTES_MAX = 8 * 1024 * 1024
+# Local startup and one lifecycle normally finish in seconds.
+STARTUP_ATTEMPTS_MAX = 60
+LIFECYCLE_TIMEOUT_SECONDS = 60
+
+
+def ports():
+    listeners = []
+    try:
+        for _ in range(3):
+            listener = socket.socket()
+            listener.bind(("127.0.0.1", 0))
+            listeners.append(listener)
+        selected = [listener.getsockname()[1] for listener in listeners]
+        assert len(set(selected)) == 3
+        return selected
+    finally:
+        for listener in listeners:
+            listener.close()
+
+
+def replay(binary, directory, snapshot, shock):
+    rpc_port, websocket_port, studio_port = ports()
+    url = "http://127.0.0.1:" + str(rpc_port)
+    command = [
+        binary,
+        "start",
+        "--offline",
+        "--no-tui",
+        "--no-studio",
+        "--no-deploy",
+        "--port",
+        str(rpc_port),
+        "--ws-port",
+        str(websocket_port),
+        "--studio-port",
+        str(studio_port),
+        "--snapshot",
+        str(snapshot),
+        "--airdrop-amount",
+        "0",
+        "--log-level",
+        "none",
+        "--log-path",
+        str(directory / "logs"),
+    ]
+    with (directory / "server.log").open("w") as logs:
+        server = subprocess.Popen(command, cwd=directory, stdout=logs, stderr=logs)
+        try:
+            wait_ready(server, url)
+            output = directory / "result.json"
+            subprocess.run(
+                [
+                    sys.executable,
+                    str(DIRECTORY / "lifecycle.py"),
+                    "--rpc",
+                    url,
+                    "--output",
+                    str(output),
+                    *(["--shock"] if shock else []),
+                ],
+                check=True,
+                timeout=LIFECYCLE_TIMEOUT_SECONDS,
+            )
+            return json.loads(output.read_text())
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=5)
+
+
+def wait_ready(server, url):
+    harness = Harness(url)
+    for _ in range(STARTUP_ATTEMPTS_MAX):
+        if server.poll() is not None:
+            raise RuntimeError("local Surfpool exited before becoming ready")
+        try:
+            harness.rpc("getLatestBlockhash", [])
+            return
+        except (urllib.error.URLError, TimeoutError):
+            # Connection refusal is expected while the child binds its socket.
+            time.sleep(0.1)
+    raise TimeoutError("local Surfpool did not become ready")
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Run this verification without Python optimization flags")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--surfpool", default="surfpool")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    binary = shutil.which(args.surfpool)
+    if binary is None:
+        parser.error("Surfpool binary not found")
+    version = subprocess.check_output(
+        [binary, "--version"], text=True, timeout=5
+    ).strip()
+    if args.output.exists():
+        parser.error("output already exists")
+    with tempfile.TemporaryDirectory(prefix="forecast-replay-") as temporary:
+        root = Path(temporary)
+        with gzip.open(DIRECTORY / "fixture.snapshot.json.gz", "rb") as compressed:
+            data = compressed.read(SNAPSHOT_BYTES_MAX + 1)
+        assert len(data) <= SNAPSHOT_BYTES_MAX
+        snapshot = root / "snapshot.json"
+        snapshot.write_bytes(data)
+        variants = {}
+        for shock in [False, True]:
+            results = []
+            for index in range(2):
+                directory = root / f"{shock}-{index}"
+                directory.mkdir()
+                results.append(replay(binary, directory, snapshot, shock))
+            assert results[0] == results[1], ("fresh offline replays diverged", results)
+            variants["shock" if shock else "control"] = results[0]
+        assert variants["control"]["winner"] == "no"
+        assert variants["shock"]["winner"] == "yes"
+        result = {"surfpool": version, "identical_runs_per_variant": 2, **variants}
+        with args.output.open("x") as output:
+            json.dump(result, output, indent=2)
+            output.write("\n")
+    print(
+        "PASS: four offline lifecycles; RPC overrides change the observation window and winner."
+    )
+
+
+if __name__ == "__main__":
+    main()
