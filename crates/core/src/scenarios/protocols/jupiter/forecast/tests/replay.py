@@ -43,7 +43,7 @@ def ports():
             listener.close()
 
 
-def replay(binary, directory, snapshot, shock):
+def replay(binary, directory, snapshot, shock, lifecycle="lifecycle.py"):
     rpc_port, websocket_port, studio_port = ports()
     url = "http://127.0.0.1:" + str(rpc_port)
     command = [
@@ -76,7 +76,7 @@ def replay(binary, directory, snapshot, shock):
             subprocess.run(
                 [
                     sys.executable,
-                    str(DIRECTORY / "lifecycle.py"),
+                    str(DIRECTORY / lifecycle),
                     "--rpc",
                     url,
                     "--output",
@@ -123,6 +123,26 @@ def wait_ready(server, url):
     raise TimeoutError("local Surfpool did not become ready")
 
 
+def replay_trading(binary, root, snapshot, issuer_data):
+    with gzip.open(DIRECTORY / "venue.snapshot.json.gz", "rb") as compressed:
+        venue_data = compressed.read(SNAPSHOT_BYTES_MAX + 1)
+    assert len(venue_data) <= SNAPSHOT_BYTES_MAX
+    combined = json.loads(issuer_data)
+    extra = json.loads(venue_data)
+    assert combined.keys().isdisjoint(extra), (
+        "venue fixture cannot replace issuer programs"
+    )
+    combined.update(extra)
+    snapshot.write_text(json.dumps(combined))
+    trading = []
+    for index in range(2):
+        directory = root / f"trading-{index}"
+        directory.mkdir()
+        trading.append(replay(binary, directory, snapshot, False, "venue.py"))
+    assert trading[0] == trading[1], ("trading replays diverged", trading)
+    return trading[0]
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run this verification without Python optimization flags")
@@ -156,12 +176,18 @@ def main():
             variants["shock" if shock else "control"] = results[0]
         assert variants["control"]["winner"] == "no"
         assert variants["shock"]["winner"] == "yes"
-        result = {"surfpool": version, "identical_runs_per_variant": 2, **variants}
+        trading = replay_trading(binary, root, snapshot, data)
+        result = {
+            "surfpool": version,
+            "identical_runs_per_variant": 2,
+            "trading": trading,
+            **variants,
+        }
         with args.output.open("x") as output:
             json.dump(result, output, indent=2)
             output.write("\n")
     print(
-        "PASS: four offline lifecycles; RPC overrides change the observation window and winner."
+        "PASS: four issuer lifecycles and two identical venue trading lifecycles offline."
     )
 
 
