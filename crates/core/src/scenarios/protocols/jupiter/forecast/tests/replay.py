@@ -24,6 +24,8 @@ SNAPSHOT_BYTES_MAX = 8 * 1024 * 1024
 # Local startup and one lifecycle normally finish in seconds.
 STARTUP_ATTEMPTS_MAX = 60
 LIFECYCLE_TIMEOUT_SECONDS = 60
+# Preserve enough startup context without flooding CI with an unbounded server log.
+FAILURE_LOG_BYTES_MAX = 64 * 1024
 
 
 def ports():
@@ -85,6 +87,19 @@ def replay(binary, directory, snapshot, shock):
                 timeout=LIFECYCLE_TIMEOUT_SECONDS,
             )
             return json.loads(output.read_text())
+        except Exception:
+            logs.flush()
+            with (directory / "server.log").open("rb") as failure_log:
+                failure_log.seek(0, 2)
+                length = failure_log.tell()
+                failure_log.seek(max(0, length - FAILURE_LOG_BYTES_MAX))
+                print(
+                    failure_log.read(FAILURE_LOG_BYTES_MAX).decode(
+                        "utf-8", errors="replace"
+                    ),
+                    file=sys.stderr,
+                )
+            raise
         finally:
             server.terminate()
             try:
