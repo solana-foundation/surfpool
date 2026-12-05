@@ -8,6 +8,10 @@ use surfpool_types::{
     YamlOverrideTemplateCollection,
 };
 
+#[cfg(test)]
+#[path = "protocols/jupiter/forecast/tests.rs"]
+mod forecast_tests;
+
 pub const PYTH_V2_IDL_CONTENT: &str = include_str!("./protocols/pyth/v2/idl.json");
 pub const PYTH_V2_OVERRIDES_CONTENT: &str = include_str!("./protocols/pyth/v2/overrides.yaml");
 
@@ -18,6 +22,8 @@ pub const CHAINLINK_V1_OVERRIDES_CONTENT: &str =
 pub const JUPITER_V6_IDL_CONTENT: &str = include_str!("./protocols/jupiter/v6/idl.json");
 pub const JUPITER_V6_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/jupiter/v6/overrides.yaml");
+pub const JUPITER_FORECAST_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/jupiter/forecast/overrides.yaml");
 
 pub const RAYDIUM_CLMM_IDL_CONTENT: &str = include_str!("./protocols/raydium/clmm/v1/idl.json");
 pub const RAYDIUM_CLMM_OVERRIDES_CONTENT: &str =
@@ -294,6 +300,7 @@ impl TemplateRegistry {
             JUPITER_V6_OVERRIDES_CONTENT,
             "jupiter",
         );
+        self.load_raw_layout_overrides(JUPITER_FORECAST_OVERRIDES_CONTENT, "jupiter-forecast");
     }
 
     pub fn load_meteora_overrides(&mut self) {
@@ -938,11 +945,11 @@ templates:
         // + Raydium CPMM (2) + Meteora (DLMM 1, DAMM v2 2)
         // + Kamino (Lend 17, Scope 3, Farms 5, Swap 2, Vault 5, Liquidity 4 = 36)
         // + Whirlpool (2) + SPL Token (2) + Pump (2) + PumpSwap (3) + GoonFi (4) + HumidiFi (3)
-        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2) = 94
+        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2) + Forecast (2) = 96
         assert_eq!(
             registry.count(),
-            94,
-            "Registry should load 94 templates total"
+            96,
+            "Registry should load 96 templates total"
         );
 
         assert!(registry.contains("pyth-price-feed-v2"));
