@@ -2577,10 +2577,16 @@ impl Full for SurfpoolFullRpc {
             commitment: CommitmentLevel::Processed,
         });
 
-        let read = meta
-            .get_svm_locker()?
-            .read_slot(Some(commitment_config), config.min_context_slot)?;
-        Ok(read.respond(0))
+        meta.get_svm_locker()?.with_svm_reader(|svm_reader| {
+            let read = svm_reader.read_slot(Some(commitment_config), config.min_context_slot)?;
+            Ok(
+                read.respond(solana_runtime::stake_utils::get_minimum_delegation(
+                    svm_reader
+                        .feature_set
+                        .is_active(&agave_feature_set::upgrade_bpf_stake_program_to_v5::id()),
+                )),
+            )
+        })
     }
 
     fn get_recent_prioritization_fees(
@@ -7032,7 +7038,7 @@ mod tests {
 
         assert_eq!(result, expected_slot);
         assert_eq!(stake_min_delegation.context.slot, expected_slot);
-        assert_eq!(stake_min_delegation.value, 0); // minimum delegation
+        assert_eq!(stake_min_delegation.value, LAMPORTS_PER_SOL);
     }
 
     #[test]
@@ -7102,7 +7108,7 @@ mod tests {
 
         assert_eq!(result, expected_slot);
         assert_eq!(stake_min_delegation.context.slot, expected_slot);
-        assert_eq!(stake_min_delegation.value, 0); // minimum delegation
+        assert_eq!(stake_min_delegation.value, LAMPORTS_PER_SOL);
     }
 
     #[test]
@@ -7129,7 +7135,26 @@ mod tests {
         });
 
         assert_eq!(result.context.slot, expected_slot);
-        assert_eq!(result.value, 0);
+        assert_eq!(result.value, LAMPORTS_PER_SOL);
+    }
+
+    #[test_case(true, LAMPORTS_PER_SOL; "stake program v5 active")]
+    #[test_case(false, 1; "stake program v5 inactive")]
+    fn test_get_stake_minimum_delegation_follows_feature_set(active: bool, expected: u64) {
+        let feature = agave_feature_set::upgrade_bpf_stake_program_to_v5::id();
+        let features = if active {
+            surfpool_types::SvmFeatureConfig::new().enable(feature)
+        } else {
+            surfpool_types::SvmFeatureConfig::new().disable(feature)
+        };
+        let setup = TestSetup::new_with_features(SurfpoolFullRpc, features);
+
+        let result = setup
+            .rpc
+            .get_stake_minimum_delegation(Some(setup.context.clone()), None)
+            .unwrap();
+
+        assert_eq!(result.value, expected);
     }
 
     #[tokio::test(flavor = "multi_thread")]
