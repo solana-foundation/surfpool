@@ -111,6 +111,24 @@ and owns only deterministic test keys. The compressed snapshot is bounded to
 `tests/opening-market.bin` is the synthetic market after its real opening update.
 
 The dedicated Forecast workflow also runs on stacked PRs. The existing Rust
-workflow only targets PRs against `main`. This proof covers pair issuance,
-oracle resolution and manual redemption, not swap routing, automatic holder
-settlement or benchmark scoring.
+workflow only targets PRs against `main`.
+
+Two additional offline lifecycles use the actual prediction venue
+`2DNbzPochEcyCcWMbL4d9S3u9QqQEj5bbe6cSZFvKsbh`, discovered from a successful
+public Forecast swap. Its public binaries and treasury account are in
+`tests/venue.snapshot.json.gz`; hashes and the source signature are in
+`tests/venue.fixture.json`. The local treasury administrator and all traders
+are synthetic. The issuer fixture is shared, not copied.
+
+The test creates a real venue market and Token-2022 accounts, then supplies
+explicit synthetic liquidity at a 50-cent price with zero spread. It buys YES,
+sells half, buys NO, verifies the authentic closing report, redeems the winning
+NO position and settles the venue. The trader ends at 102.5 USDC and the treasury
+at 997.5 USDC. All 1,100 initial USDC remain accounted for after every trade.
+Minimum-output, stale-quote and empty-liquidity attempts must reject with their
+expected errors, preserving trader balances. Both fresh runs must agree.
+
+This proves local venue trading and issuer settlement with controlled inputs.
+It does not prove live liquidity, Jupiter API routing, the venue publisher's
+quote-update instruction, automatic holder settlement or benchmark scoring.
+The venue quote writes are fixture setup, not bundled scenario templates.
