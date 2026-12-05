@@ -77,6 +77,8 @@ def run(harness):
     final = balances(harness, accounts)
     assert final["caller_settlement_account"] == 102_500_000
     assert final["collateral_vault"] == final["no_supply"] == 0
+    assert token_amount(harness, venue["treasury_vault"]) == 997_500_000
+    assert token_amount(harness, venue["settlement"]) == 0
     assert_collateral(harness, accounts, venue)
     return {
         "scope": "synthetic_quotes_real_venue_and_issuer",
