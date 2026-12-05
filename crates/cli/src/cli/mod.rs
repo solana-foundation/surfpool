@@ -115,6 +115,9 @@ struct Opts {
 
 #[derive(Subcommand, PartialEq, Clone, Debug)]
 enum Command {
+    /// Build the Solana program in the current directory
+    #[clap(name = "build", bin_name = "build")]
+    Build(BuildCommand),
     /// Start a local Surfnet
     #[clap(name = "start", bin_name = "start", aliases = &["simnet"])]
     Simnet(StartSimnet),
@@ -136,6 +139,13 @@ enum Command {
     /// Update Surfpool to the latest version
     #[clap(name = "update", bin_name = "update")]
     Update(UpdateCommand),
+}
+
+#[derive(Args, PartialEq, Clone, Debug)]
+pub struct BuildCommand {
+    /// Arguments to pass to cargo-build-sbf
+    #[arg(last = true, value_name = "CARGO_ARGS")]
+    pub cargo_args: Vec<String>,
 }
 
 const START_AFTER_LONG_HELP: &str = r#"Examples:
@@ -1005,6 +1015,7 @@ unsafe extern "C" {
 
 fn handle_command(opts: Opts, ctx: &Context) -> Result<(), String> {
     match opts.command {
+        Command::Build(cmd) => handle_build_command(cmd),
         Command::Simnet(mut cmd) => {
             if cmd.runtime.ci {
                 cmd.observability.disable_instruction_profiling = true;
@@ -1061,6 +1072,82 @@ fn handle_command(opts: Opts, ctx: &Context) -> Result<(), String> {
         Command::List(cmd) => hiro_system_kit::nestable_block_on(handle_list_command(cmd, ctx)),
         Command::Mcp => hiro_system_kit::nestable_block_on(handle_mcp_command(ctx)),
         Command::Update(cmd) => hiro_system_kit::nestable_block_on(handle_update_command(cmd)),
+    }
+}
+
+fn cargo_build_sbf_in_cargo_home() -> PathBuf {
+    env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(get_home_dir()).join(".cargo"))
+        .join("bin")
+        .join(format!("cargo-build-sbf{}", env::consts::EXE_SUFFIX))
+}
+
+#[cfg(unix)]
+fn handle_build_command(cmd: BuildCommand) -> Result<(), String> {
+    let error = exec_cargo_build_sbf("cargo-build-sbf", &cmd.cargo_args);
+    let error = if error.kind() == std::io::ErrorKind::NotFound {
+        exec_cargo_build_sbf(cargo_build_sbf_in_cargo_home(), &cmd.cargo_args)
+    } else {
+        error
+    };
+
+    Err(build_sbf_start_error(error))
+}
+
+#[cfg(unix)]
+fn exec_cargo_build_sbf(
+    executable: impl AsRef<std::ffi::OsStr>,
+    cargo_args: &[String],
+) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+
+    process::Command::new(executable)
+        .args(cargo_args)
+        .stdin(process::Stdio::inherit())
+        .stdout(process::Stdio::inherit())
+        .stderr(process::Stdio::inherit())
+        .exec()
+}
+
+#[cfg(not(unix))]
+fn handle_build_command(cmd: BuildCommand) -> Result<(), String> {
+    let status = match run_cargo_build_sbf("cargo-build-sbf", &cmd.cargo_args) {
+        Ok(status) => status,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            run_cargo_build_sbf(cargo_build_sbf_in_cargo_home(), &cmd.cargo_args)
+                .map_err(build_sbf_start_error)?
+        }
+        Err(e) => return Err(build_sbf_start_error(e)),
+    };
+
+    if !status.success() {
+        eprintln!("Error: cargo-build-sbf failed with {status}");
+        process::exit(status.code().unwrap_or(1));
+    }
+
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn run_cargo_build_sbf(
+    executable: impl AsRef<std::ffi::OsStr>,
+    cargo_args: &[String],
+) -> std::io::Result<process::ExitStatus> {
+    process::Command::new(executable)
+        .args(cargo_args)
+        .stdin(process::Stdio::inherit())
+        .stdout(process::Stdio::inherit())
+        .stderr(process::Stdio::inherit())
+        .status()
+}
+
+fn build_sbf_start_error(error: std::io::Error) -> String {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        "cargo-build-sbf was not found in PATH or CARGO_HOME. Install it with:\n\n  cargo install cargo-build-sbf --force --locked"
+            .to_string()
+    } else {
+        format!("failed to execute cargo-build-sbf: {error}")
     }
 }
 

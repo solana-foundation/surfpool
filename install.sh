@@ -47,6 +47,9 @@ else
 fi
 
 DST="${INSTALL_DIR}/${PRODUCT}"
+CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+CARGO_BIN_DIR="${CARGO_HOME}/bin"
+CARGO_BUILD_SBF="${CARGO_BIN_DIR}/cargo-build-sbf"
 
 ###############################################
 #                    COLORS                   #
@@ -126,6 +129,29 @@ ohai "Installing ${DST}"
 install -m 0755 "${PRODUCT}" "${DST}"
 
 echo -e "${tty_green}✓${tty_reset} Install successful"
+
+###############################################
+#             INSTALL SBF BUILDER             #
+###############################################
+
+if [[ ! -x "$CARGO_BUILD_SBF" ]]; then
+  echo ""
+  if command -v cargo >/dev/null 2>&1; then
+    ohai "Installing cargo-build-sbf into ${CARGO_BIN_DIR}"
+    mkdir -p "$CARGO_BIN_DIR"
+    if CARGO_HOME="$CARGO_HOME" cargo install cargo-build-sbf --force --locked; then
+      echo -e "${tty_green}✓${tty_reset} cargo-build-sbf installed"
+    else
+      echo "${tty_orange}Warning:${tty_reset} cargo-build-sbf installation failed." >&2
+      echo "Retry with:" >&2
+      echo "  CARGO_HOME=\"$CARGO_HOME\" cargo install cargo-build-sbf --force --locked" >&2
+    fi
+  else
+    echo "${tty_orange}Warning:${tty_reset} cargo was not found; cargo-build-sbf was not installed." >&2
+    echo "Install Rust from https://rustup.rs, then run:" >&2
+    echo "  cargo install cargo-build-sbf --force --locked" >&2
+  fi
+fi
 
 ###############################################
 #           AUTO-ADD TO PATH (SAFE)           #
