@@ -1,0 +1,12 @@
+{
+  "program": "2DNbzPochEcyCcWMbL4d9S3u9QqQEj5bbe6cSZFvKsbh",
+  "treasury": "5cNfA978vbzr79wD5Me7Zg2TKcyJK3tM5kdMLTiTZtMT",
+  "observed_date": "2026-12-05",
+  "source": "public Solana getAccountInfo, base64 encoding",
+  "buy_signature": "ijXtHvaX8jarpFTCc6zPwGfgZfDAomKb6UqurjvmnKQjudpchNEZRqePqfKE5PUdEN2TuowUhPMoXY85sVWma47",
+  "snapshot_data_sha256": {
+    "2DNbzPochEcyCcWMbL4d9S3u9QqQEj5bbe6cSZFvKsbh": "e07541c8f0680f08fbf67260bb989078543286574d18b0b19b956c077b4c4f11",
+    "DKaQ149sS3HujBmdiwgET8q5iD1wgm6qeYchWxwatzf8": "1c4026193749b8341a02a1ba0117c3ad10b98296828b5e3f544a0eb3b145b1ef",
+    "5cNfA978vbzr79wD5Me7Zg2TKcyJK3tM5kdMLTiTZtMT": "1ba3bdf8479c8407aaf2670499f076e6091198e1e6dd0677ae6ed80a8971ade5"
+  }
+}
