@@ -36,29 +36,19 @@ templates:
           The market this vault belongs to, which owns it. Surfpool keeps the market's quote current;
           it is not written to the vault.
     llm_context: |
-      FINDING THE ACCOUNT: HumidiFi stores each market's mints and vaults masked, and a search by
-      mint needs those masked bytes, which you cannot compute. Work from a market address the user
-      gives; if they name only a pair, use the market Studio lists for it, or else ask for the market
-      address. Never call getProgramAccounts on the HumidiFi program: the masked mints cannot be
-      matched, and the result is very large. An "Invalid pubkey" error means an address was
-      copied wrong; copy it again exactly and retry.
-      A HumidiFi market is a 1728-byte account owned by program
-      9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp. Every vault is a token account owned by its
-      market, so it is found without unmasking. ALWAYS do these steps, also when the user gives
-      only an address:
-      1. Read the market's token accounts: call Solana JSON-RPC getTokenAccountsByOwner twice at
-         once for the market address, once filtered by token program
-         TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA and once by
-         TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb, both with jsonParsed encoding. The filter
-         and the encoding are separate params: the market address, then
-         {"programId":"<token program>"}, then {"encoding":"jsonParsed"}.
-      2. Find the pair: the quote token is the stablecoin (USDC, USDT or USD1) and the base token
-         is the only other mint. If the results show more than one mint besides the stablecoin,
-         or no stablecoin, ask which pair it is instead of guessing. The base vault pays buys
-         (quote in, base out); the quote vault pays sells (base in, quote out). The vault is the
-         account of the paying side's mint holding the most tokens, often next to dust someone
-         sent to the market; if every one holds almost nothing (a drained vault or an empty
-         market), ask for the vault address instead of guessing.
+      FINDING THE ACCOUNT: Start from an explicit market address owned by
+      9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp. Require a 1728-byte market with
+      the documented layout tag and schema word 9 or 8 at offset 1720. Studio shortcuts
+      can be stale. Never use an unfiltered program scan or pick a vault by largest balance.
+      ALWAYS verify the market's declarations:
+      1. Decode each masked pubkey as four little-endian u64 words XORed with
+         fb5ce87aae443c38, 04a2178451bac3c7, 04a1178751b9c3c6, 04a0178651b8c3c5.
+         Base/quote mints are at 416/384; base/quote vaults at 480/448.
+      2. Read the market, declared vaults, mints and Clock in one batch. Verify each vault's
+         mint, token-program owner and market authority. Unsolicited accounts are not vaults.
+         The declared base vault pays buys; the declared quote vault pays sells. If a vault
+         is nearly empty or publication is stale, identify the stopped state before proposing
+         synthetic scenario inventory or keep-alive.
       3. Put the vault in the override's account as {"pubkey":"<vault>"} and set fetchBeforeUse as
          described below. The vault address is never an override value, and this template never
          targets the market account.
