@@ -5612,7 +5612,10 @@ impl SurfnetSvm {
         let scripts = scenario
             .scripts
             .into_iter()
-            .map(|script| ScenarioScripts::load(script, base_slot))
+            .map(|script| {
+                ScenarioScripts::load(script, base_slot)
+                    .map_err(|error| SurfpoolError::invalid_params(error.to_string()))
+            })
             .collect::<SurfpoolResult<Vec<_>>>()?;
 
         // Only storage can fail from here. The scripts go in last, so a scenario whose
