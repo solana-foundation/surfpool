@@ -1655,7 +1655,7 @@ mod tests {
         let (locker, events_rx) = surfnet();
         let watched = Pubkey::new_unique();
         let mirror = Pubkey::new_unique();
-        let base = locker.get_latest_absolute_slot();
+        let base = locker.get_latest_absolute_slot() + 1;
         locker
             .register_scenario(
                 scenario_of(vec![named(
@@ -1676,6 +1676,8 @@ mod tests {
         // Registering calls nothing.
         assert_eq!(lamports(&locker, &mirror), 0);
 
+        // The default base is the next slot; activeFrom defaults to base + 1.
+        confirm(&locker, 1).await;
         confirm(&locker, 1).await;
         assert_eq!(lamports(&locker, &mirror), 1);
         set_lamports(&locker, &watched, 1_000);
@@ -1722,6 +1724,8 @@ mod tests {
         locker
             .register_scenario(scenario_of(vec![add("c", 3), sum]), None)
             .unwrap();
+        // The default base is the next slot; activeFrom defaults to base + 1.
+        confirm(&locker, 1).await;
         confirm(&locker, 1).await;
         assert_eq!(lamports(&locker, &shared), 123);
         assert_eq!(lamports(&locker, &total), 123);
@@ -1752,6 +1756,8 @@ mod tests {
         scenario.add_override(set_token_amount(&token, 2, 500));
         locker.register_scenario(scenario, None).unwrap();
 
+        // The default base is the next slot; activeFrom defaults to base + 1.
+        confirm(&locker, 1).await;
         confirm(&locker, 1).await;
         assert_eq!(token_amount(&locker, &token), 20);
         confirm(&locker, 1).await;
@@ -1785,6 +1791,8 @@ mod tests {
                 None,
             )
             .unwrap();
+        // The default base is the next slot; activeFrom defaults to base + 1.
+        confirm(&locker, 1).await;
         confirm(&locker, 3).await;
         assert_eq!(token_amount(&locker, &token), 103);
         assert_eq!(lamports(&locker, &counter), 3);
@@ -1832,6 +1840,8 @@ mod tests {
             scenario.add_override(set_token_amount(&token, slot, slot));
         }
         locker.register_scenario(scenario, None).unwrap();
+        // The default base is the next slot; activeFrom defaults to base + 1.
+        confirm(&locker, 1).await;
         confirm(&locker, 30).await;
 
         // The scheduled overrides and the other script went on every slot, and the failed
@@ -1889,6 +1899,8 @@ mod tests {
                 None,
             )
             .unwrap();
+        // The default base is the next slot; activeFrom defaults to base + 1.
+        confirm(&locker, 1).await;
         confirm(&locker, 2).await;
         assert_eq!(lamports(&locker, &counter), 2);
 
@@ -1918,7 +1930,7 @@ mod tests {
         let (svm, _events_rx, geyser_rx) = SurfnetSvm::default();
         let locker = SurfnetSvmLocker::new(svm);
         let written = Pubkey::new_unique();
-        let base = locker.get_latest_absolute_slot();
+        let base = locker.get_latest_absolute_slot() + 1;
         locker
             .register_scenario(
                 scenario_of(vec![named(
@@ -1933,6 +1945,8 @@ mod tests {
                 None,
             )
             .unwrap();
+        // The default base is the next slot; activeFrom defaults to base + 1.
+        confirm(&locker, 1).await;
         confirm(&locker, 3).await;
 
         let updates: Vec<(Slot, u64)> = geyser_rx
@@ -1989,6 +2003,7 @@ mod tests {
                 locker
                     .register_scenario(scenario_of(vec![script]), None)
                     .unwrap();
+                confirm(&locker, 1).await;
                 for step in 0..40u64 {
                     if step % 7 == 3 {
                         set_lamports(&locker, &watched, step);
