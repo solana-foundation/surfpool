@@ -12166,6 +12166,7 @@ dependencies = [
  "solana-signature",
  "solana-signer",
  "solana-slot-hashes 3.2.0",
+ "solana-svm-transaction",
  "solana-system-interface 3.3.0",
  "solana-sysvar 4.2.0",
  "solana-sysvar-id 3.1.0",

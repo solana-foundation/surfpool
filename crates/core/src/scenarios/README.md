@@ -16,13 +16,14 @@ Protocols that are natively supported by Surfpool will have their IDLs included 
 - **Pyth v2** - Price oracle with 4 price feed templates (SOL/USD, BTC/USD, ETH/BTC, ETH/USD)
 - **Chainlink** - Data feeds of the Store program, with a template for a feed's latest round. See [protocols/chainlink/README.md](./protocols/chainlink/README.md)
 - **Jupiter v6** - DEX aggregator with TokenLedger manipulation template
+- **Jupiter Forecast** - Chainlink round-window and cached opening-price overrides for the prediction issuer. See [protocols/jupiter/forecast/README.md](./protocols/jupiter/forecast/README.md) for layout constraints and the offline lifecycle replay.
 - **Kamino** – Lending (v1.27.0), Scope oracle, Farms, Swap/LIMO, Earn vaults and Liquidity, across six programs. See [protocols/kamino/README.md](./protocols/kamino/README.md)
 - **BisonFi v3** – Proprietary market maker with price, depth and spread templates; its quote and market tick are kept alive. See [protocols/bisonfi/README.md](./protocols/bisonfi/README.md)
 - **Pump v1** - Bonding curve launchpad with curve reserve and global config override templates
 - **Phoenix Eternal** - Perpetuals venue with trader collateral, mark price, maintenance margin, market fee, withdraw limit, trader capability, stop-loss trigger and delegated permission templates. See [protocols/phoenix-eternal/README.md](./protocols/phoenix-eternal/README.md)
 - **PumpSwap v1** - Constant-product AMM with pool state and global config override templates, including canonical pool derivation for migrated pump.fun coins
 - **GoonFi V2** - Proprietary market maker (no published IDL), with price, reference-band, size-impact and vault-inventory templates; its oracle is kept alive and callers choose the market, oracle or vault account. See [protocols/goonfi/v2/README.md](./protocols/goonfi/v2/README.md)
-- **HumidiFi v8** - Proprietary market maker (no published IDL), with price, spread and vault-inventory templates; its quote is kept alive. Callers choose the market or vault account. See [protocols/humidifi/v8/README.md](./protocols/humidifi/v8/README.md)
+- **HumidiFi v9, with v8 compatibility** - Proprietary market maker (no published IDL), with price, spread and vault-inventory templates; its quote is kept alive. Callers choose the market or vault account. See [protocols/humidifi/v9/README.md](./protocols/humidifi/v9/README.md)
 - **OpenBook v2** - Central limit order book with a market fee, expiry and deposit template and an open orders position template; callers choose the market or open orders account. See [protocols/openbook/v2/README.md](./protocols/openbook/v2/README.md)
  - **SolFi v2** – Proprietary market maker (no published IDL, not Anchor), with price, size-impact,
    swap-pressure and vault-inventory templates; its oracle is kept alive. See
@@ -159,6 +160,13 @@ Each collection uses exactly one write model: an IDL-backed collection cannot se
 `raw_layout: true`, and an IDL-less collection must set it. Raw-layout collections are currently
 compiled into Surfpool's built-in template registry; there is no runtime raw-layout registration
 endpoint.
+
+Versioned raw accounts can declare a `raw_layout_guard` with `size`, `tag_offset`,
+`tag`, `version_offset` and `versions`. The engine checks this identity before
+and after materialization, including empty overrides and keep-alive. Unknown
+schemas refuse rather than receiving writes at familiar-looking offsets. The
+guard checks bytes, not account ownership; callers must still choose an account
+owned by the documented program. HumidiFi's schema-9 directory shows the format.
 
 ### Keep-alive
 

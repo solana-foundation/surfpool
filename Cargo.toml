@@ -152,6 +152,7 @@ solana-signature = { version = "~3.5.2", default-features = false, features = [
     "rand",
 ] }
 solana-signer = { version = "3.0.1", default-features = false }
+solana-svm-transaction = { version = "5.0.0", default-features = false }
 solana-slot-hashes = { version = "~3.2.0", default-features = false }
 solana-tls-utils = { version = "4.3.2", default-features = false, features = ["agave-unstable-api"] }
 solana-system-interface = { version = "3.3.0", default-features = false }
