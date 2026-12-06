@@ -1,10 +1,11 @@
-name: Forecast scenario replay
+name: Scenario replay
 
 on:
   pull_request:
     paths:
       - 'crates/core/src/scenarios/**'
       - 'crates/types/src/scenarios.rs'
+      - 'crates/core/src/tests/humidifi/**'
       - '.github/workflows/forecast.yml'
       - 'Cargo.lock'
   push:
@@ -12,6 +13,7 @@ on:
     paths:
       - 'crates/core/src/scenarios/**'
       - 'crates/types/src/scenarios.rs'
+      - 'crates/core/src/tests/humidifi/**'
       - '.github/workflows/forecast.yml'
       - 'Cargo.lock'
 
@@ -37,6 +39,10 @@ jobs:
         run: python -m pip install solders==0.29.0
       - name: Test scenario registry and encodings
         run: cargo test -p surfpool-core --lib scenario
+      - name: Test raw-layout identity guards
+        run: cargo test -p surfpool-types raw_layout_guard
+      - name: Replay HumidiFi schemas 9 and 8 offline
+        run: cargo test -p surfpool-core --features integration-tests humidifi
       - name: Build the branch being tested
         run: cargo build -p surfpool-cli --bin surfpool
       - name: Replay authentic oracle reports and scenario overrides offline

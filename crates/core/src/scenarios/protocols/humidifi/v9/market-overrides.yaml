@@ -1,9 +1,15 @@
 protocol: HumidiFi
-# HumidiFi ships no program semver; these offsets describe schema-8 market accounts.
-version: v8
+# HumidiFi ships no program semver; these offsets describe schema-8 and schema-9 market accounts.
+version: v9
 account_type: MarketState
 
 raw_layout: true
+raw_layout_guard:
+  size: 1728
+  tag_offset: 8
+  tag: [44, 90, 19, 124, 56, 111, 47, 150]
+  version_offset: 1720
+  versions: [8, 9]
 
 tags:
   - pmm
@@ -26,6 +32,10 @@ llm_context: |
   {"pubkey":"<market>"} and set fetchBeforeUse as described below. The market address is never
   an override value. An "Invalid pubkey" error means an address was copied wrong; copy it
   again exactly and retry.
+
+  Verify the 1728-byte market layout tag and plaintext schema word at offset 1720.
+  Schemas 9 and 8 are supported; never rewrite the schema word to bypass a guard.
+  Prefer a currently publishing, funded market, not a historical shortcut.
 
   BEFORE create_scenario, ALWAYS do these steps, also when the user gives only an address:
   1. Read the market's token accounts: call Solana JSON-RPC getTokenAccountsByOwner twice at

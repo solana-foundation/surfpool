@@ -1,12 +1,18 @@
-//! HumidiFi v8 raw-layout and deployed-program tests.
+//! HumidiFi v8/v9 raw-layout and deployed-program tests.
 //!
 //! HumidiFi publishes no IDL and checks its caller through the Instructions sysvar, so the swap
 //! proofs replay a captured DFlow route against the deployed ELF in LiteSVM after driving the shipped
 //! templates through `materialize_raw_layout` or the Surfnet materializer.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
+use base64::Engine;
 use litesvm::LiteSVM;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use solana_account::Account;
 use solana_commitment_config::CommitmentConfig;
 use solana_instruction::{AccountMeta, Instruction, error::InstructionError};
@@ -28,7 +34,6 @@ use crate::{
 };
 
 const RPC_URL_ENV: &str = "SURFPOOL_TEST_RPC_URL";
-const DEFAULT_RPC_URL: &str = "https://api.mainnet-beta.solana.com";
 const PROGRAM: Pubkey = Pubkey::from_str_const("9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp");
 const PROGRAMDATA: Pubkey = Pubkey::from_str_const("G9S64i58RRWJA28vZiNhnP56Ux4Ef7hfMgHNREnZZSom");
 
@@ -58,9 +63,74 @@ const TIER_SPREADS: [(usize, u64); 3] = [
 const SPREAD_WORDS: [std::ops::Range<usize>; 4] = [800..808, 176..184, 256..264, 336..344];
 
 async fn fetch(addresses: &[Pubkey]) -> Vec<Account> {
-    let client = SurfnetRemoteClient::new(
-        std::env::var(RPC_URL_ENV).unwrap_or_else(|_| DEFAULT_RPC_URL.to_string()),
-    );
+    assert!(!addresses.is_empty() && addresses.len() <= 100);
+    match std::env::var(RPC_URL_ENV) {
+        Ok(url) => fetch_live(addresses, url).await,
+        Err(std::env::VarError::NotPresent) => addresses
+            .iter()
+            .map(|key| {
+                captured_accounts()
+                    .get(key)
+                    .unwrap_or_else(|| panic!("missing fixture {key}"))
+                    .clone()
+            })
+            .collect(),
+        Err(std::env::VarError::NotUnicode(_)) => panic!("RPC environment is not Unicode"),
+    }
+}
+
+#[derive(Deserialize)]
+struct CapturedAccounts {
+    bank_slot: u64,
+    accounts: HashMap<String, CapturedAccount>,
+}
+#[derive(Deserialize)]
+struct CapturedAccount {
+    lamports: u64,
+    owner: String,
+    executable: bool,
+    rent_epoch: u64,
+    data_base64: String,
+    sha256: String,
+}
+fn captured_accounts() -> &'static HashMap<Pubkey, Account> {
+    static CACHE: OnceLock<HashMap<Pubkey, Account>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let bytes = include_bytes!("fixtures/accounts.json");
+        assert!(bytes.len() <= 2 * 1024 * 1024, "bounded fixture JSON");
+        let captured: CapturedAccounts = serde_json::from_slice(bytes).expect("fixture JSON");
+        assert_eq!(captured.bank_slot, 478_011_266);
+        assert_eq!(captured.accounts.len(), 22);
+        captured
+            .accounts
+            .into_iter()
+            .map(|(address, value)| {
+                assert!(value.data_base64.len() <= 2 * 1024 * 1024);
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(&value.data_base64)
+                    .expect("base64 account");
+                assert_eq!(
+                    hex::encode(Sha256::digest(&data)),
+                    value.sha256,
+                    "{address}"
+                );
+                (
+                    address.parse().expect("fixture address"),
+                    Account {
+                        lamports: value.lamports,
+                        owner: value.owner.parse().expect("fixture owner"),
+                        executable: value.executable,
+                        rent_epoch: value.rent_epoch,
+                        data,
+                    },
+                )
+            })
+            .collect()
+    })
+}
+
+async fn fetch_live(addresses: &[Pubkey], url: String) -> Vec<Account> {
+    let client = SurfnetRemoteClient::new(url);
     let mut out = Vec::new();
     for batch in addresses.chunks(100) {
         let mut attempt = 0;
@@ -70,9 +140,13 @@ async fn fetch(addresses: &[Pubkey]) -> Vec<Account> {
                 .await
             {
                 Ok(v) => break v,
-                Err(e) => {
+                Err(_error) => {
+                    // RPC errors can include endpoint credentials; never print them.
                     attempt += 1;
-                    assert!(attempt < 5, "fetch {batch:?}: {e}");
+                    assert!(
+                        attempt < 5,
+                        "upstream account fetch exhausted its retry budget"
+                    );
                     tokio::time::sleep(std::time::Duration::from_millis(750 * attempt)).await;
                 }
             }
@@ -170,6 +244,7 @@ fn values(entries: &[(&str, serde_json::Value)]) -> HashMap<String, serde_json::
 #[derive(Clone, Copy)]
 struct MarketDef {
     pair: &'static str,
+    schema: u64,
     market: Pubkey,
     base_mint: Pubkey,
     quote_mint: Pubkey,
@@ -182,14 +257,16 @@ struct MarketDef {
 const FEATURED_MARKETS: [MarketDef; 4] = [
     MarketDef {
         pair: "SOL / USDC",
-        market: Pubkey::from_str_const("FksffEqnBRixYGR791Qw2MgdU7zNCpHVFYBL4Fa4qVuH"),
+        schema: 9,
+        market: Pubkey::from_str_const("8sKQHfjNhvmAw94PhfvfMcytmqW6jmxvwieYyzXCCPu"),
         base_mint: Pubkey::from_str_const("So11111111111111111111111111111111111111112"),
         quote_mint: Pubkey::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
-        base_vault: Pubkey::from_str_const("C3FzbX9n1YD2dow2dCmEv5uNyyf22Gb3TLAEqGBhw5fY"),
-        quote_vault: Pubkey::from_str_const("3RWFAQBRkNGq7CMGcTLK3kXDgFTe9jgMeFYqk8nHwcWh"),
+        base_vault: Pubkey::from_str_const("H292B1VbSvD6GuUmSvUvfQstg1Acfzog796uQ7d1ccCw"),
+        quote_vault: Pubkey::from_str_const("A3C9xwv4Hfx92M5HQpxUiibSqCa5pYhD2kTwnU5fEPq"),
     },
     MarketDef {
         pair: "PENGU / USDC",
+        schema: 8,
         market: Pubkey::from_str_const("2866MvCKPGz9LdnPcmPueoV3mA2Ac1ceEQ8Xqb9VNefu"),
         base_mint: Pubkey::from_str_const("2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv"),
         quote_mint: Pubkey::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
@@ -198,6 +275,7 @@ const FEATURED_MARKETS: [MarketDef; 4] = [
     },
     MarketDef {
         pair: "WET / USDC",
+        schema: 8,
         market: Pubkey::from_str_const("Cc2oMdeNDmZ7ZD8b7igQg1EHjBEinR1Vi6nx2VHpVm6H"),
         base_mint: Pubkey::from_str_const("WETZjtprkDMCcUxPi9PfWnowMRZkiGGHDb9rABuRZ2U"),
         quote_mint: Pubkey::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
@@ -206,6 +284,7 @@ const FEATURED_MARKETS: [MarketDef; 4] = [
     },
     MarketDef {
         pair: "PUMP / USDC",
+        schema: 8,
         market: Pubkey::from_str_const("HyKbc1vUxNL9xJC2Q44qdGiuKC1Ey95KNdokfHivrFnZ"),
         base_mint: Pubkey::from_str_const("pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"),
         quote_mint: Pubkey::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
@@ -642,7 +721,7 @@ async fn humidifi_templates_write_only_proven_bytes_on_every_market() {
         assert_eq!(fetched[0].owner, PROGRAM, "{address}");
         assert_eq!(data.len(), MARKET_SIZE, "{address}");
         assert_eq!(&data[8..16], &LAYOUT_TAG, "{address} lost the layout tag");
-        assert_eq!(word(data, 1720), 8, "{address} is no longer schema 8");
+        assert_eq!(word(data, 1720), def.schema, "{address} changed schema");
         for (vault_offset, mint_offset, vault, account) in [
             (480, 416, base_vault, &fetched[1]),
             (448, 384, quote_vault, &fetched[2]),
@@ -736,7 +815,7 @@ async fn humidifi_featured_markets_match_their_market_accounts() {
         assert_eq!(a[0].owner, PROGRAM, "{}", def.pair);
         assert_eq!(data.len(), MARKET_SIZE, "{}", def.pair);
         assert_eq!(&data[8..16], &LAYOUT_TAG, "{}", def.pair);
-        assert_eq!(word(data, 1720), 8, "{} is no longer schema 8", def.pair);
+        assert_eq!(word(data, 1720), def.schema, "{} changed schema", def.pair);
         for (offset, expected, what) in [
             (384, def.quote_mint, "quote mint"),
             (416, def.base_mint, "base mint"),
