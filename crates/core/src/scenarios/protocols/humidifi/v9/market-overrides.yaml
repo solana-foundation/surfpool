@@ -22,36 +22,31 @@ keep_alive:
     values: { last_update_slot: $slot }
 
 llm_context: |
-  FINDING THE ACCOUNT: HumidiFi stores each market's mints and vaults masked, and a search by
-  mint needs those masked bytes, which you cannot compute. Work from a market address the user
-  gives. If they name only a pair, use the market Studio lists for it, or else ask for the
-  market address. Never call getProgramAccounts on the HumidiFi program: the masked mints
-  cannot be matched, and the result is very large. A HumidiFi market is a 1728-byte account
-  owned by program
+  FINDING THE ACCOUNT: Start from an explicit market address. Studio shortcuts can be
+  historical; verify publication and vault balances before using one. If discovering by pair,
+  decode both mint pubkeys to four little-endian u64 words and XOR them with the fixed keys
+  fb5ce87aae443c38, 04a2178451bac3c7, 04a1178751b9c3c6, 04a0178651b8c3c5 in that order.
+  Base58-encode the resulting 32 bytes for getProgramAccounts memcmp filters at offset 416
+  (base mint) and 384 (quote mint), with dataSize 1728 and a schema filter at 1720. Prefer
+  schema 9. Never make an unfiltered program scan. If the client cannot bound the response,
+  ask for a market address instead. The owning program is
   9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp. Put the market in the override's account as
-  {"pubkey":"<market>"} and set fetchBeforeUse as described below. The market address is never
-  an override value. An "Invalid pubkey" error means an address was copied wrong; copy it
-  again exactly and retry.
+  {"pubkey":"<market>"}; it is not an override value.
 
   Verify the 1728-byte market layout tag and plaintext schema word at offset 1720.
   Schemas 9 and 8 are supported; never rewrite the schema word to bypass a guard.
   Prefer a currently publishing, funded market, not a historical shortcut.
 
   BEFORE create_scenario, ALWAYS do these steps, also when the user gives only an address:
-  1. Read the market's token accounts: call Solana JSON-RPC getTokenAccountsByOwner twice at
-     once for the market address, once filtered by token program
-     TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA and once by
-     TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb, both with jsonParsed encoding. The filter
-     and the encoding are separate params: the market address, then
-     {"programId":"<token program>"}, then {"encoding":"jsonParsed"}.
-     Every vault is a token account owned by its market, and its mint is not masked.
-  2. Find the pair: the quote token is the stablecoin (USDC, USDT or USD1) and the base token
-     is the only other mint. Tokens someone sent to the market can sit next to the vaults, so
-     if the results show more than one mint besides the stablecoin, or no stablecoin, ask
-     which pair it is instead of guessing. Each result carries its mint's decimals. Name the
-     pair in your answer.
-  3. If the largest account of either pair mint holds almost nothing, say the market looks
-     stopped instead of preparing it.
+  1. Unmask the declared base/quote mints at offsets 416/384 and vaults at 480/448 using
+     the same four keys. Those declarations identify the pair and vaults; do not choose the
+     largest account returned by getTokenAccountsByOwner. Unsolicited deposits can add accounts.
+  2. Read the market, both mints, both declared vaults and Clock in one account batch.
+     Verify the vaults have the declared mints, use the mint's token program, and are owned
+     by the market. Read decimals from the mints and name the pair in your answer.
+  3. If either declared vault is nearly empty or publication is stale, say the market looks
+     stopped. Do not silently republish a stopped market unless the scenario explicitly
+     intends to study that synthetic state.
 
   Set fetchBeforeUse: true to pull the account from upstream first; false only for a later
   override that builds on state an earlier override in the same scenario prepared.

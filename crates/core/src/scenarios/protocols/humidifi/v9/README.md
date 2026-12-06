@@ -79,26 +79,27 @@ provide the market account in the override; `humidifi-vault-balance` takes one o
 vaults instead, with the market as its `market` input. The price and spread templates target the
 1728-byte market account, and the vault template targets one of its SPL-token vaults.
 
-Studio includes four featured markets:
+The replay suite covers four featured pairs. Studio shortcuts may reference older accounts:
 
 | Choice       | Best suited for                                                       |
 | ------------ | --------------------------------------------------------------------- |
 | SOL / USDC   | Schema 9: SOL price shocks, stale quotes and liquidity tests                    |
-| PENGU / USDC | Altcoin price and inventory stress tests; the deepest market          |
+| PENGU / USDC | Altcoin price and inventory stress tests          |
 | WET / USDC   | A second altcoin market with classic SPL-token vaults                 |
 | PUMP / USDC  | Volatile-token price tests; its base vault is a Token-2022 account    |
 
-HumidiFi stores each market's mints and vaults masked, and a search by mint needs those masked
-bytes, so start from a market address. When only a pair is named, each template's LLM guidance uses
-the market Studio lists for it or asks for an address. Every vault is a token account owned by its
-market, so `getTokenAccountsByOwner` with the market and a token program id lists the market's mints
-without unmasking, which also works when only an address is given. The stablecoin is the quote and
-the only other mint is the base; tokens sent to a market can add more mints, and the guidance then
-asks for the pair. Some markets also own dust accounts; the guidance keeps the account holding the
-most tokens and asks for the vault when every one is nearly empty.
+The market's declared masked mints and vaults are authoritative. Decode each pubkey
+as four little-endian `u64` words XORed with the four keys above. A bounded pair
+search can use the resulting masked bytes as `getProgramAccounts` memcmp filters
+at offsets 416 and 384, with `dataSize: 1728` and an explicit schema filter.
+Do not scan the program without filters. Prefer an explicit market address when
+the RPC client cannot enforce a response bound.
 
-Before it prepares any override, the guidance reads those token accounts and says the market looks
-stopped when even the largest account of a pair mint is nearly empty.
+Read the market, its declared mints and vaults, and Clock in one account batch.
+Verify each vault's mint, token-program owner and market authority. Never infer
+vault identity from the largest token balance: unsolicited accounts can appear
+under a market. Report stale publication or nearly empty declared vaults before
+adding synthetic keep-alive or inventory to a scenario.
 
 Use `fetchBeforeUse: true` so the selected account is loaded into the local VM from the upstream
 datasource before its bytes are changed. A later override that builds on an earlier one in the same
