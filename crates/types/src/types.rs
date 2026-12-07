@@ -1943,8 +1943,8 @@ impl CheatcodeFilter {
     }
 
     /// Fails on `All` with anything but `"all"`, or a list naming a method
-    /// that isn't a cheatcode. A lock that names a typo would leave the
-    /// method it meant open, so a surfnet must not start with one.
+    /// that [`is_lockable_method`] rejects. A lock that names a typo would
+    /// leave the method it meant open, so a surfnet must not start with one.
     pub fn validate(&self) -> Result<(), String> {
         match self {
             Self::All(all) if all == "all" => Ok(()),
@@ -1955,12 +1955,12 @@ impl CheatcodeFilter {
                 let unknown: Vec<&str> = methods
                     .iter()
                     .map(String::as_str)
-                    .filter(|m| !SURFNET_CHEATCODE_METHODS.contains(m))
+                    .filter(|m| !is_lockable_method(m))
                     .collect();
                 if unknown.is_empty() {
                     Ok(())
                 } else {
-                    Err(format!("not cheatcode methods: {}", unknown.join(", ")))
+                    Err(format!("not lockable methods: {}", unknown.join(", ")))
                 }
             }
         }
@@ -2025,6 +2025,12 @@ pub const GATED_RPC_METHODS: [&str; 6] = [
 /// Whether `method` is subject to cheatcode gating.
 pub fn is_gated_method(method: &str) -> bool {
     method.starts_with("surfnet_") || GATED_RPC_METHODS.contains(&method)
+}
+
+/// Whether `method` can be named in a startup cheatcode lock: a known
+/// `surfnet_*` cheatcode or one of the [`GATED_RPC_METHODS`].
+pub fn is_lockable_method(method: &str) -> bool {
+    SURFNET_CHEATCODE_METHODS.contains(&method) || GATED_RPC_METHODS.contains(&method)
 }
 
 impl CheatcodeConfig {
@@ -2347,6 +2353,11 @@ mod tests {
         assert!(CheatcodeFilter::all().validate().is_ok());
         assert!(
             CheatcodeFilter::list(["surfnet_setAccount", "surfnet_timeTravel"])
+                .validate()
+                .is_ok()
+        );
+        assert!(
+            CheatcodeFilter::list(["surfnet_setAccount", "snapshotSubscribe"])
                 .validate()
                 .is_ok()
         );

@@ -617,6 +617,7 @@ mod tests {
 
     use jsonrpc_core::{MetaIoHandler, Value};
     use serde_json::json;
+    use surfpool_types::CheatcodeFilter;
 
     use super::*;
 
@@ -698,7 +699,7 @@ mod tests {
 
     /// A WebSocket handler whose `snapshotSubscribe` counts the calls that reach it.
     fn locked_websocket_handler(
-        lock_all: bool,
+        lock: Option<CheatcodeFilter>,
     ) -> (
         MetaIoHandler<Option<SurfpoolWebsocketMeta>, SurfpoolWebsocketMiddleware>,
         Arc<AtomicUsize>,
@@ -709,13 +710,13 @@ mod tests {
         let middleware = SurfpoolMiddleware::new(
             SurfnetSvmLocker::new(surfnet_svm),
             &simnet_commands_tx,
-            &RpcConfig::default(),
+            &RpcConfig {
+                cheatcode_lock: lock,
+                ..RpcConfig::default()
+            },
             &None,
             plugin_commands_tx,
         );
-        if lock_all {
-            middleware.cheatcode_config.lock().unwrap().lock_all();
-        }
 
         let mut io =
             MetaIoHandler::with_middleware(SurfpoolWebsocketMiddleware::new(middleware, None));
@@ -736,7 +737,7 @@ mod tests {
     /// in a batch, and as a notification, while other methods still answer.
     #[tokio::test]
     async fn a_full_lock_refuses_websocket_snapshot_imports() {
-        let (handler, imports) = locked_websocket_handler(true);
+        let (handler, imports) = locked_websocket_handler(Some(CheatcodeFilter::all()));
         let refused = json!({
             "code": -32600,
             "message": "Cheatcode rpc method: snapshotSubscribe is currently disabled"
@@ -766,9 +767,30 @@ mod tests {
         assert_eq!(imports.load(Ordering::SeqCst), 0);
     }
 
+    /// A public surfnet can lock only `snapshotSubscribe`, so clients can't
+    /// make it download from URLs they choose, and keep the other cheatcodes.
+    #[tokio::test]
+    async fn locking_only_snapshot_subscribe_refuses_websocket_snapshot_imports() {
+        let (handler, imports) =
+            locked_websocket_handler(Some(CheatcodeFilter::list(["snapshotSubscribe"])));
+        let single =
+            r#"{"jsonrpc":"2.0","id":1,"method":"snapshotSubscribe","params":["http://x"]}"#;
+
+        let response = handler.handle_request(single, None).await.unwrap();
+
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap(),
+            json!({"jsonrpc": "2.0", "error": {
+                "code": -32600,
+                "message": "Cheatcode rpc method: snapshotSubscribe is currently disabled"
+            }, "id": 1})
+        );
+        assert_eq!(imports.load(Ordering::SeqCst), 0);
+    }
+
     #[tokio::test]
     async fn an_unlocked_surfnet_accepts_websocket_snapshot_imports() {
-        let (handler, imports) = locked_websocket_handler(false);
+        let (handler, imports) = locked_websocket_handler(None);
         let single =
             r#"{"jsonrpc":"2.0","id":1,"method":"snapshotSubscribe","params":["http://x"]}"#;
 
