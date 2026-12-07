@@ -1101,6 +1101,7 @@ impl CloudSurfnetRpcGating {
                 "surfnet_streamAccount".into(),
                 "surfnet_streamAccounts".into(),
                 "surfnet_getStreamedAccounts".into(),
+                "snapshotSubscribe".into(),
             ],
         }
     }
