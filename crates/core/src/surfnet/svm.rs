@@ -2346,9 +2346,14 @@ impl SurfnetSvm {
     /// # Returns
     /// `true` if the transaction blockhash is valid, `false` otherwise.
     pub fn validate_transaction_blockhash(&self, tx: &VersionedTransaction) -> bool {
+        self.validate_message_blockhash(&tx.message)
+    }
+
+    /// Validates a message's lifetime the way `validate_transaction_blockhash` does a transaction's.
+    pub fn validate_message_blockhash(&self, message: &VersionedMessage) -> bool {
         self.skip_blockhash_check
-            || self.check_blockhash_is_recent(tx.message.recent_blockhash())
-            || self.check_durable_nonce(&tx.message)
+            || self.check_blockhash_is_recent(message.recent_blockhash())
+            || self.check_durable_nonce(message)
     }
 
     /// Agave's strict `check_nonce_account`: the nonce account is a system-owned, current-version

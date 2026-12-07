@@ -2563,7 +2563,15 @@ impl Full for SurfpoolFullRpc {
         let svm_locker = meta.get_svm_locker()?;
         svm_locker.with_svm_reader(|svm_reader| {
             let read = svm_reader.read_slot(config.commitment, config.min_context_slot)?;
-            Ok(read.respond(Some(svm_reader.estimate_fee_for_message(&message)?)))
+            let fee = svm_reader.estimate_fee_for_message(&message)?;
+            // As in Agave, a message has no fee unless the bank at the commitment holds its
+            // blockhash or a durable nonce covers it.
+            let has_lifetime = svm_reader.validate_message_blockhash(&message)
+                && svm_reader.is_blockhash_visible_at(
+                    message.recent_blockhash(),
+                    &config.commitment.unwrap_or_default(),
+                );
+            Ok(read.respond(has_lifetime.then_some(fee)))
         })
     }
 
@@ -3316,6 +3324,13 @@ mod tests {
     }
 
     fn get_fee_for_message(setup: &TestSetup<SurfpoolFullRpc>, message: &VersionedMessage) -> u64 {
+        fee_for_message(setup, message).expect("fee")
+    }
+
+    fn fee_for_message(
+        setup: &TestSetup<SurfpoolFullRpc>,
+        message: &VersionedMessage,
+    ) -> Option<u64> {
         let encoded =
             BASE64_STANDARD.encode(wincode::serialize(message).expect("message serialization"));
 
@@ -3324,7 +3339,6 @@ mod tests {
             .get_fee_for_message(Some(setup.context.clone()), encoded, None)
             .expect("get_fee_for_message")
             .value
-            .expect("fee")
     }
 
     /// 50_000 micro-lamports over a 300_000 CU limit is 15_000 lamports of prioritization fee.
@@ -3443,6 +3457,68 @@ mod tests {
             get_fee_for_message(&setup, &with_priority_fee),
             5_000 + 25_000
         );
+    }
+
+    /// As in Agave, a message whose blockhash has expired has no fee, unless the surfnet skips
+    /// blockhash checks.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_fee_for_message_is_null_for_an_expired_blockhash() {
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let payer = Keypair::new();
+        let message = VersionedMessage::Legacy(LegacyMessage::new_with_blockhash(
+            &[transfer(
+                &payer.pubkey(),
+                &Pubkey::new_unique(),
+                LAMPORTS_PER_SOL,
+            )],
+            Some(&payer.pubkey()),
+            &Hash::new_unique(),
+        ));
+
+        assert_eq!(fee_for_message(&setup, &message), None);
+
+        setup
+            .context
+            .svm_locker
+            .with_svm_writer(|svm| svm.skip_blockhash_check = true);
+        assert_eq!(fee_for_message(&setup, &message), Some(5_000));
+    }
+
+    /// A durable nonce message keeps its fee once its blockhash is no longer recent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_fee_for_message_prices_a_durable_nonce_message() {
+        use solana_nonce::{
+            state::{Data, DurableNonce, State},
+            versions::Versions,
+        };
+
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let (payer, nonce) = (Keypair::new(), Pubkey::new_unique());
+        let stored = DurableNonce::from_blockhash(&Hash::new_unique());
+        let state = State::Initialized(Data::new(payer.pubkey(), stored, 5_000));
+        setup.context.svm_locker.with_svm_writer(|svm| {
+            svm.set_account(
+                &nonce,
+                Account {
+                    lamports: LAMPORTS_PER_SOL,
+                    data: bincode::serialize(&Versions::new(state)).unwrap(),
+                    owner: system_program::id(),
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap()
+        });
+        let message = VersionedMessage::Legacy(LegacyMessage::new_with_blockhash(
+            &[
+                system_instruction::advance_nonce_account(&nonce, &payer.pubkey()),
+                transfer(&payer.pubkey(), &Pubkey::new_unique(), LAMPORTS_PER_SOL),
+            ],
+            Some(&payer.pubkey()),
+            stored.as_hash(),
+        ));
+
+        assert_eq!(fee_for_message(&setup, &message), Some(5_000));
     }
 
     #[tokio::test(flavor = "multi_thread")]
