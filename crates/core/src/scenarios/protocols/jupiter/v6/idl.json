@@ -1,1353 +1,4143 @@
 {
-    "address": "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
-    "metadata": {
-        "name": "jupiter",
-        "version": "0.1.0",
-        "spec": "0.1.0",
-        "description": "Jupiter aggregator program"
+  "address": "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
+  "metadata": {
+    "name": "jupiter",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Jupiter aggregator program"
+  },
+  "instructions": [
+    {
+      "name": "claim",
+      "discriminator": [
+        62,
+        198,
+        214,
+        193,
+        213,
+        159,
+        108,
+        210
+      ],
+      "accounts": [
+        {
+          "name": "wallet",
+          "writable": true,
+          "address": "7JQeyNK55fkUPUmEotupBFpiBGpgEQYLe8Ht1VdSfxcP"
+        },
+        {
+          "name": "program_authority",
+          "writable": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
     },
-    "instructions": [
+    {
+      "name": "claim_token",
+      "discriminator": [
+        116,
+        206,
+        27,
+        191,
+        166,
+        19,
+        0,
+        73
+      ],
+      "accounts": [
         {
-            "name": "claim",
-            "discriminator": [
-                62,
-                199,
-                215,
-                190,
-                212,
-                142,
-                113,
-                10
-            ],
-            "accounts": [
-                {
-                    "name": "wallet",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "systemProgram",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "id",
-                    "type": "u8"
-                }
-            ]
+          "name": "payer",
+          "writable": true,
+          "signer": true
         },
         {
-            "name": "claimToken",
-            "discriminator": [
-                138,
-                246,
-                159,
-                14,
-                183,
-                24,
-                181,
-                121
-            ],
-            "accounts": [
-                {
-                    "name": "payer",
-                    "isMut": true,
-                    "isSigner": true
-                },
-                {
-                    "name": "wallet",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "pda",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "mint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "associatedTokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "systemProgram",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "id",
-                    "type": "u8"
-                }
-            ]
+          "name": "wallet",
+          "address": "7JQeyNK55fkUPUmEotupBFpiBGpgEQYLe8Ht1VdSfxcP"
         },
         {
-            "name": "closeToken",
-            "discriminator": [
-                123,
-                17,
-                156,
-                18,
-                110,
-                128,
-                13,
-                134
-            ],
-            "accounts": [
-                {
-                    "name": "operator",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "wallet",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "mint",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "id",
-                    "type": "u8"
-                },
-                {
-                    "name": "burnAll",
-                    "type": "bool"
-                }
-            ]
+          "name": "program_authority"
         },
         {
-            "name": "createTokenLedger",
-            "discriminator": [
-                107,
-                110,
-                10,
-                17,
-                104,
-                195,
-                124,
-                11
-            ],
-            "accounts": [
-                {
-                    "name": "tokenLedger",
-                    "isMut": true,
-                    "isSigner": true
-                },
-                {
-                    "name": "payer",
-                    "isMut": true,
-                    "isSigner": true
-                },
-                {
-                    "name": "systemProgram",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": []
+          "name": "program_token_account",
+          "writable": true
         },
         {
-            "name": "exactOutRoute",
-            "discriminator": [
-                185,
-                162,
-                181,
-                105,
-                116,
-                128,
-                114,
-                147
+          "name": "destination_token_account",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "wallet"
+              },
+              {
+                "kind": "account",
+                "path": "token_program"
+              },
+              {
+                "kind": "account",
+                "path": "mint"
+              }
             ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "outAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        },
-        {
-            "name": "route",
-            "discriminator": [
-                229,
-                23,
-                203,
-                119,
-                221,
-                11,
-                109,
-                12
-            ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "inAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "quotedOutAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        },
-        {
-            "name": "routeV2",
-            "discriminator": [
-                185,
-                141,
-                110,
-                197,
-                211,
-                182,
-                108,
-                209
-            ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "inAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "quotedOutAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        },
-        {
-            "name": "exactOutRouteV2",
-            "discriminator": [
-                169,
-                183,
+            "program": {
+              "kind": "const",
+              "value": [
                 140,
-                162,
-                191,
-                115,
-                19,
-                15
-            ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "outAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        },
-        {
-            "name": "setTokenLedger",
-            "discriminator": [
-                21,
+                151,
+                37,
                 143,
-                141,
-                195,
-                120,
-                111,
-                120,
-                114
-            ],
-            "accounts": [
-                {
-                    "name": "tokenLedger",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "tokenAccount",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": []
-        },
-        {
-            "name": "sharedAccountsRoute",
-            "discriminator": [
-                121,
-                238,
-                166,
-                11,
-                110,
-                146,
-                129,
-                137
-            ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "sourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programSourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "sourceMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "platformFeeAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "token2022Program",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "id",
-                    "type": "u8"
-                },
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "inAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "quotedOutAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        },
-        {
-            "name": "sharedAccountsRouteV2",
-            "discriminator": [
-                123,
-                141,
-                210,
-                115,
+                78,
+                36,
+                137,
                 241,
-                229,
-                15,
-                101
-            ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "sourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programSourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "sourceMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "platformFeeAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "token2022Program",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "id",
-                    "type": "u8"
-                },
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "inAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "quotedOutAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        },
-        {
-            "name": "sharedAccountsExactOutRoute",
-            "discriminator": [
-                62,
-                240,
-                229,
-                237,
-                146,
-                110,
-                12,
-                121
-            ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "sourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programSourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "sourceMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "platformFeeAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "token2022Program",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "id",
-                    "type": "u8"
-                },
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "outAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "quotedInAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        },
-        {
-            "name": "sharedAccountsExactOutRouteV2",
-            "discriminator": [
-                138,
-                18,
-                12,
-                110,
-                155,
-                13,
-                113,
-                217
-            ],
-            "accounts": [
-                {
-                    "name": "tokenProgram",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "programAuthority",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "userTransferAuthority",
-                    "isMut": false,
-                    "isSigner": true
-                },
-                {
-                    "name": "sourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programSourceTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "programDestinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationTokenAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "sourceMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "destinationMint",
-                    "isMut": false,
-                    "isSigner": false
-                },
-                {
-                    "name": "platformFeeAccount",
-                    "isMut": true,
-                    "isSigner": false
-                },
-                {
-                    "name": "token2022Program",
-                    "isMut": false,
-                    "isSigner": false
-                }
-            ],
-            "args": [
-                {
-                    "name": "id",
-                    "type": "u8"
-                },
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    }
-                },
-                {
-                    "name": "outAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "quotedInAmount",
-                    "type": "u64"
-                },
-                {
-                    "name": "slippageBps",
-                    "type": "u16"
-                },
-                {
-                    "name": "platformFeeBps",
-                    "type": "u8"
-                }
-            ]
-        }
-    ],
-    "accounts": [
-        {
-            "name": "TokenLedger",
-            "discriminator": [
-                107,
-                110,
-                10,
-                17,
-                104,
-                195,
-                124,
-                11
-            ]
-        }
-    ],
-    "events": [
-        {
-            "name": "FeeEvent",
-            "discriminator": [
-                176,
-                228,
-                206,
-                50,
-                183,
-                217,
-                114,
-                174
-            ],
-            "fields": [
-                {
-                    "name": "fee",
-                    "type": {
-                        "defined": {
-                            "name": "Fee"
-                        }
-                    },
-                    "index": false
-                }
-            ]
-        },
-        {
-            "name": "RouteEvent",
-            "discriminator": [
-                152,
-                172,
-                199,
-                141,
-                68,
-                170,
-                154,
-                1
-            ],
-            "fields": [
-                {
-                    "name": "routePlan",
-                    "type": {
-                        "vec": {
-                            "defined": {
-                                "name": "RoutePlanStep"
-                            }
-                        }
-                    },
-                    "index": false
-                },
-                {
-                    "name": "inAmount",
-                    "type": "u64",
-                    "index": false
-                },
-                {
-                    "name": "outAmount",
-                    "type": "u64",
-                    "index": false
-                }
-            ]
-        },
-        {
-            "name": "SwapEvent",
-            "discriminator": [
                 187,
-                148,
-                175,
-                34,
-                155,
-                148,
-                175,
-                186
-            ],
-            "fields": [
-                {
-                    "name": "amm",
-                    "type": "pubkey",
-                    "index": false
-                },
-                {
-                    "name": "inputMint",
-                    "type": "pubkey",
-                    "index": false
-                },
-                {
-                    "name": "inputAmount",
-                    "type": "u64",
-                    "index": false
-                },
-                {
-                    "name": "outputMint",
-                    "type": "pubkey",
-                    "index": false
-                },
-                {
-                    "name": "outputAmount",
-                    "type": "u64",
-                    "index": false
-                }
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "close_token",
+      "discriminator": [
+        26,
+        74,
+        236,
+        151,
+        104,
+        64,
+        183,
+        249
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "signer": true,
+          "address": "9RAufBfjGQjDfrwxeyKmZWPADHSb8HcoqCdrmpqvCr1g"
+        },
+        {
+          "name": "wallet",
+          "writable": true,
+          "address": "7JQeyNK55fkUPUmEotupBFpiBGpgEQYLe8Ht1VdSfxcP"
+        },
+        {
+          "name": "program_authority"
+        },
+        {
+          "name": "program_token_account",
+          "writable": true
+        },
+        {
+          "name": "mint",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        },
+        {
+          "name": "burn_all",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "withdraw_token_account_excess_lamports",
+      "discriminator": [
+        146,
+        124,
+        14,
+        0,
+        181,
+        113,
+        114,
+        147
+      ],
+      "accounts": [
+        {
+          "name": "operator",
+          "signer": true,
+          "address": "9RAufBfjGQjDfrwxeyKmZWPADHSb8HcoqCdrmpqvCr1g"
+        },
+        {
+          "name": "wallet",
+          "writable": true,
+          "address": "2bG7DS2DDM63kirXvduSJC8TXycjVTgWvHN3xcwXrrB8"
+        },
+        {
+          "name": "program_authority"
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "create_idempotent_associated_token_account",
+      "discriminator": [
+        83,
+        104,
+        192,
+        150,
+        180,
+        71,
+        156,
+        198
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "associated_token_account",
+          "writable": true
+        },
+        {
+          "name": "owner",
+          "signer": true
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "associated_token_program"
+        },
+        {
+          "name": "system_program"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "close_authority"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_token_ledger",
+      "discriminator": [
+        232,
+        242,
+        197,
+        253,
+        240,
+        143,
+        129,
+        52
+      ],
+      "accounts": [
+        {
+          "name": "token_ledger",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_token_account",
+      "discriminator": [
+        147,
+        241,
+        123,
+        100,
+        244,
+        132,
+        174,
+        118
+      ],
+      "accounts": [
+        {
+          "name": "token_account",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "mint"
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "close_wsol_token_account",
+      "discriminator": [
+        203,
+        129,
+        103,
+        133,
+        197,
+        125,
+        107,
+        86
+      ],
+      "accounts": [
+        {
+          "name": "token_account",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "exact_out_route",
+      "discriminator": [
+        208,
+        51,
+        239,
+        151,
+        123,
+        43,
+        237,
+        92
+      ],
+      "accounts": [
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "user_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "user_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "platform_fee_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_2022_program",
+          "optional": true
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStep"
+              }
+            }
+          }
+        },
+        {
+          "name": "out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "route",
+      "discriminator": [
+        229,
+        23,
+        203,
+        151,
+        122,
+        227,
+        173,
+        42
+      ],
+      "accounts": [
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "user_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "user_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "platform_fee_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStep"
+              }
+            }
+          }
+        },
+        {
+          "name": "in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "route_with_token_ledger",
+      "discriminator": [
+        150,
+        86,
+        71,
+        116,
+        167,
+        93,
+        14,
+        104
+      ],
+      "accounts": [
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "user_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "user_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "platform_fee_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_ledger"
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStep"
+              }
+            }
+          }
+        },
+        {
+          "name": "quoted_out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "set_token_ledger",
+      "discriminator": [
+        228,
+        85,
+        185,
+        112,
+        78,
+        79,
+        77,
+        2
+      ],
+      "accounts": [
+        {
+          "name": "token_ledger",
+          "writable": true
+        },
+        {
+          "name": "token_account"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "shared_accounts_exact_out_route",
+      "discriminator": [
+        176,
+        209,
+        105,
+        168,
+        154,
+        125,
+        69,
+        62
+      ],
+      "accounts": [
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "program_authority"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "platform_fee_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_2022_program",
+          "optional": true
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStep"
+              }
+            }
+          }
+        },
+        {
+          "name": "out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "shared_accounts_route",
+      "discriminator": [
+        193,
+        32,
+        155,
+        51,
+        65,
+        214,
+        156,
+        129
+      ],
+      "accounts": [
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "program_authority"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "platform_fee_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_2022_program",
+          "optional": true
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStep"
+              }
+            }
+          }
+        },
+        {
+          "name": "in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "shared_accounts_route_with_token_ledger",
+      "discriminator": [
+        230,
+        121,
+        143,
+        80,
+        119,
+        159,
+        106,
+        170
+      ],
+      "accounts": [
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "program_authority"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "platform_fee_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "token_2022_program",
+          "optional": true
+        },
+        {
+          "name": "token_ledger"
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStep"
+              }
+            }
+          }
+        },
+        {
+          "name": "quoted_out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u8"
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "exact_out_route_v2",
+      "discriminator": [
+        157,
+        138,
+        184,
+        82,
+        21,
+        244,
+        243,
+        36
+      ],
+      "accounts": [
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "user_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "user_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "source_token_program"
+        },
+        {
+          "name": "destination_token_program"
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "positive_slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStepV2"
+              }
+            }
+          }
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "route_v2",
+      "discriminator": [
+        187,
+        100,
+        250,
+        204,
+        49,
+        196,
+        175,
+        20
+      ],
+      "accounts": [
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "user_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "user_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "source_token_program"
+        },
+        {
+          "name": "destination_token_program"
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "positive_slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStepV2"
+              }
+            }
+          }
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "shared_accounts_exact_out_route_v2",
+      "discriminator": [
+        53,
+        96,
+        229,
+        202,
+        216,
+        187,
+        250,
+        24
+      ],
+      "accounts": [
+        {
+          "name": "program_authority"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "source_token_program"
+        },
+        {
+          "name": "destination_token_program"
+        },
+        {
+          "name": "event_authority",
+          "docs": [
+            "Can be `program_authority` instead, to save a transaction account. Requires an `id` below 16."
+          ],
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        },
+        {
+          "name": "out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "positive_slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStepV2"
+              }
+            }
+          }
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "shared_accounts_route_v2",
+      "discriminator": [
+        209,
+        152,
+        83,
+        147,
+        124,
+        254,
+        216,
+        233
+      ],
+      "accounts": [
+        {
+          "name": "program_authority"
+        },
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "program_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "source_token_program"
+        },
+        {
+          "name": "destination_token_program"
+        },
+        {
+          "name": "event_authority",
+          "docs": [
+            "Can be `program_authority` instead, to save a transaction account. Requires an `id` below 16."
+          ],
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "id",
+          "type": "u8"
+        },
+        {
+          "name": "in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "positive_slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStepV2"
+              }
+            }
+          }
+        }
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "route_with_attestation",
+      "discriminator": [
+        160,
+        117,
+        44,
+        52,
+        220,
+        77,
+        81,
+        64
+      ],
+      "accounts": [
+        {
+          "name": "user_transfer_authority",
+          "signer": true
+        },
+        {
+          "name": "user_source_token_account",
+          "writable": true
+        },
+        {
+          "name": "user_destination_token_account",
+          "writable": true
+        },
+        {
+          "name": "source_mint"
+        },
+        {
+          "name": "destination_mint"
+        },
+        {
+          "name": "source_token_program"
+        },
+        {
+          "name": "destination_token_program"
+        },
+        {
+          "name": "destination_token_account",
+          "writable": true,
+          "optional": true
+        },
+        {
+          "name": "event_authority",
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
+        },
+        {
+          "name": "program"
+        }
+      ],
+      "args": [
+        {
+          "name": "in_amount",
+          "type": "u64"
+        },
+        {
+          "name": "quoted_out_amount",
+          "type": "u64"
+        },
+        {
+          "name": "slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "positive_slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStepV2"
+              }
+            }
+          }
+        },
+        {
+          "name": "attestation",
+          "type": {
+            "array": [
+              "u8",
+              74
             ]
+          }
         }
-    ],
-    "errors": [
+      ],
+      "returns": "u64"
+    },
+    {
+      "name": "shared_accounts_route_with_attestation",
+      "discriminator": [
+        37,
+        46,
+        249,
+        126,
+        201,
+        162,
+        56,
+        202
+      ],
+      "accounts": [
         {
-            "code": 6000,
-            "name": "EmptyRoute",
-            "msg": "Empty route"
+          "name": "program_authority"
         },
         {
-            "code": 6001,
-            "name": "InvalidRoute",
-            "msg": "Invalid route"
+          "name": "user_transfer_authority",
+          "signer": true
         },
         {
-            "code": 6002,
-            "name": "InvalidSlippage",
-            "msg": "Invalid slippage"
+          "name": "source_token_account",
+          "writable": true
         },
         {
-            "code": 6003,
-            "name": "SlippageToleranceExceeded",
-            "msg": "Slippage tolerance exceeded"
+          "name": "program_source_token_account",
+          "writable": true
         },
         {
-            "code": 6004,
-            "name": "InvalidCalculation",
-            "msg": "Invalid calculation"
+          "name": "program_destination_token_account",
+          "writable": true
         },
         {
-            "code": 6005,
-            "name": "InvalidTokenLedger",
-            "msg": "Invalid token ledger"
+          "name": "destination_token_account",
+          "writable": true
         },
         {
-            "code": 6006,
-            "name": "InvalidTokenAccount",
-            "msg": "Invalid token account"
+          "name": "source_mint"
         },
         {
-            "code": 6007,
-            "name": "InvalidInstruction",
-            "msg": "Invalid instruction"
+          "name": "destination_mint"
         },
         {
-            "code": 6008,
-            "name": "InvalidPlatformFee",
-            "msg": "Invalid platform fee"
+          "name": "source_token_program"
         },
         {
-            "code": 6009,
-            "name": "InvalidRemainingAccounts",
-            "msg": "Invalid remaining accounts"
+          "name": "destination_token_program"
         },
         {
-            "code": 6010,
-            "name": "NotEnoughAmount",
-            "msg": "Not enough amount"
+          "name": "event_authority",
+          "docs": [
+            "Can be `program_authority` instead, to save a transaction account. Requires an `id` below 16."
+          ],
+          "address": "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf"
         },
         {
-            "code": 6011,
-            "name": "InvalidTokenMint",
-            "msg": "Invalid token mint"
+          "name": "program"
         }
-    ],
-    "types": [
+      ],
+      "args": [
         {
-            "name": "Fee",
-            "type": {
-                "kind": "struct",
-                "fields": [
-                    {
-                        "name": "mint",
-                        "type": "pubkey"
-                    },
-                    {
-                        "name": "amount",
-                        "type": "u64"
-                    }
-                ]
-            }
+          "name": "id",
+          "type": "u8"
         },
         {
-            "name": "RoutePlanStep",
-            "type": {
-                "kind": "struct",
-                "fields": [
-                    {
-                        "name": "swap",
-                        "type": {
-                            "defined": {
-                                "name": "Swap"
-                            }
-                        }
-                    },
-                    {
-                        "name": "percent",
-                        "type": "u8"
-                    },
-                    {
-                        "name": "inputIndex",
-                        "type": "u8"
-                    },
-                    {
-                        "name": "outputIndex",
-                        "type": "u8"
-                    }
-                ]
-            }
+          "name": "in_amount",
+          "type": "u64"
         },
         {
-            "name": "Side",
-            "type": {
-                "kind": "enum",
-                "variants": [
-                    {
-                        "name": "Bid"
-                    },
-                    {
-                        "name": "Ask"
-                    }
-                ]
-            }
+          "name": "quoted_out_amount",
+          "type": "u64"
         },
         {
-            "name": "Swap",
-            "type": {
-                "kind": "enum",
-                "variants": [
-                    {
-                        "name": "Saber"
-                    },
-                    {
-                        "name": "SaberAddDecimalsDeposit"
-                    },
-                    {
-                        "name": "SaberAddDecimalsWithdraw"
-                    },
-                    {
-                        "name": "TokenSwap"
-                    },
-                    {
-                        "name": "Sencha"
-                    },
-                    {
-                        "name": "Step"
-                    },
-                    {
-                        "name": "Cropper"
-                    },
-                    {
-                        "name": "Raydium"
-                    },
-                    {
-                        "name": "RaydiumClmm"
-                    },
-                    {
-                        "name": "Crema"
-                    },
-                    {
-                        "name": "Lifinity"
-                    },
-                    {
-                        "name": "LifinityV2"
-                    },
-                    {
-                        "name": "Mercurial"
-                    },
-                    {
-                        "name": "Cykura"
-                    },
-                    {
-                        "name": "Serum",
-                        "fields": [
-                            {
-                                "name": "side",
-                                "type": {
-                                    "defined": {
-                                        "name": "Side"
-                                    }
-                                }
-                            }
-                        ]
-                    },
-                    {
-                        "name": "MarinadeDeposit"
-                    },
-                    {
-                        "name": "MarinadeUnstake"
-                    },
-                    {
-                        "name": "Aldrin"
-                    },
-                    {
-                        "name": "AldrinV2"
-                    },
-                    {
-                        "name": "Whirl"
-                    },
-                    {
-                        "name": "Invariant"
-                    },
-                    {
-                        "name": "Meteora"
-                    },
-                    {
-                        "name": "GooseFX"
-                    },
-                    {
-                        "name": "DeltaFi",
-                        "fields": [
-                            {
-                                "name": "stable",
-                                "type": "bool"
-                            }
-                        ]
-                    },
-                    {
-                        "name": "Balansol"
-                    },
-                    {
-                        "name": "MarcoPolo"
-                    },
-                    {
-                        "name": "Dradex"
-                    },
-                    {
-                        "name": "LifinityV2Token2022"
-                    },
-                    {
-                        "name": "RaydiumClmmV2"
-                    },
-                    {
-                        "name": "Openbook",
-                        "fields": [
-                            {
-                                "name": "side",
-                                "type": {
-                                    "defined": {
-                                        "name": "Side"
-                                    }
-                                }
-                            }
-                        ]
-                    },
-                    {
-                        "name": "Phoenix",
-                        "fields": [
-                            {
-                                "name": "side",
-                                "type": {
-                                    "defined": {
-                                        "name": "Side"
-                                    }
-                                }
-                            }
-                        ]
-                    },
-                    {
-                        "name": "Symmetry"
-                    },
-                    {
-                        "name": "TokenSwapV2"
-                    },
-                    {
-                        "name": "HeliumTreasuryManagementRedeemV0"
-                    },
-                    {
-                        "name": "StakeDexStakeWrappedSol"
-                    },
-                    {
-                        "name": "StakeDexSwapViaStake"
-                    },
-                    {
-                        "name": "GooseFXV2"
-                    },
-                    {
-                        "name": "Perps"
-                    },
-                    {
-                        "name": "PerpsAddLiquidity"
-                    },
-                    {
-                        "name": "PerpsRemoveLiquidity"
-                    },
-                    {
-                        "name": "MeteoraDlmm"
-                    },
-                    {
-                        "name": "OpenBookV2",
-                        "fields": [
-                            {
-                                "name": "side",
-                                "type": {
-                                    "defined": {
-                                        "name": "Side"
-                                    }
-                                }
-                            }
-                        ]
-                    },
-                    {
-                        "name": "RaydiumV3"
-                    },
-                    {
-                        "name": "RaydiumClmmV3"
-                    }
-                ]
-            }
+          "name": "slippage_bps",
+          "type": "u16"
         },
         {
-            "name": "TokenLedger",
-            "type": {
-                "kind": "struct",
-                "fields": [
-                    {
-                        "name": "tokenAccount",
-                        "type": "pubkey"
-                    },
-                    {
-                        "name": "amount",
-                        "type": "u64"
-                    }
-                ]
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "positive_slippage_bps",
+          "type": "u16"
+        },
+        {
+          "name": "route_plan",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "RoutePlanStepV2"
+              }
             }
+          }
+        },
+        {
+          "name": "attestation",
+          "type": {
+            "array": [
+              "u8",
+              74
+            ]
+          }
         }
-    ]
+      ],
+      "returns": "u64"
+    }
+  ],
+  "accounts": [
+    {
+      "name": "TokenLedger",
+      "discriminator": [
+        156,
+        247,
+        9,
+        188,
+        54,
+        108,
+        85,
+        77
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "FeeEvent",
+      "discriminator": [
+        73,
+        79,
+        78,
+        127,
+        184,
+        213,
+        13,
+        220
+      ]
+    },
+    {
+      "name": "SwapEvent",
+      "discriminator": [
+        64,
+        198,
+        205,
+        232,
+        38,
+        8,
+        113,
+        226
+      ]
+    },
+    {
+      "name": "SwapsEvent",
+      "discriminator": [
+        152,
+        47,
+        78,
+        235,
+        192,
+        96,
+        110,
+        106
+      ]
+    },
+    {
+      "name": "CandidateSwapResults",
+      "discriminator": [
+        45,
+        9,
+        244,
+        30,
+        229,
+        52,
+        168,
+        123
+      ]
+    },
+    {
+      "name": "CandidateSwapQuoteError",
+      "discriminator": [
+        248,
+        134,
+        37,
+        55,
+        145,
+        177,
+        114,
+        79
+      ]
+    },
+    {
+      "name": "BestSwapOutAmountViolation",
+      "discriminator": [
+        124,
+        66,
+        196,
+        51,
+        218,
+        173,
+        46,
+        93
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "EmptyRoute",
+      "msg": "Empty route"
+    },
+    {
+      "code": 6001,
+      "name": "SlippageToleranceExceeded",
+      "msg": "Slippage tolerance exceeded"
+    },
+    {
+      "code": 6002,
+      "name": "InvalidCalculation",
+      "msg": "Invalid calculation"
+    },
+    {
+      "code": 6003,
+      "name": "MissingPlatformFeeAccount",
+      "msg": "Missing platform fee account"
+    },
+    {
+      "code": 6004,
+      "name": "InvalidSlippage",
+      "msg": "Invalid slippage"
+    },
+    {
+      "code": 6005,
+      "name": "NotEnoughPercent",
+      "msg": "Not enough percent to 100"
+    },
+    {
+      "code": 6006,
+      "name": "InvalidInputIndex",
+      "msg": "Token input index is invalid"
+    },
+    {
+      "code": 6007,
+      "name": "InvalidOutputIndex",
+      "msg": "Token output index is invalid"
+    },
+    {
+      "code": 6008,
+      "name": "NotEnoughAccountKeys",
+      "msg": "Not Enough Account keys"
+    },
+    {
+      "code": 6009,
+      "name": "NonZeroMinimumOutAmountNotSupported",
+      "msg": "Non zero minimum out amount not supported"
+    },
+    {
+      "code": 6010,
+      "name": "InvalidRoutePlan",
+      "msg": "Invalid route plan"
+    },
+    {
+      "code": 6011,
+      "name": "InvalidReferralAuthority",
+      "msg": "Invalid referral authority"
+    },
+    {
+      "code": 6012,
+      "name": "LedgerTokenAccountDoesNotMatch",
+      "msg": "Token account doesn't match the ledger"
+    },
+    {
+      "code": 6013,
+      "name": "InvalidTokenLedger",
+      "msg": "Invalid token ledger"
+    },
+    {
+      "code": 6014,
+      "name": "IncorrectTokenProgramID",
+      "msg": "Token program ID is invalid"
+    },
+    {
+      "code": 6015,
+      "name": "TokenProgramNotProvided",
+      "msg": "Token program not provided"
+    },
+    {
+      "code": 6016,
+      "name": "SwapNotSupported",
+      "msg": "Swap not supported"
+    },
+    {
+      "code": 6017,
+      "name": "ExactOutAmountNotMatched",
+      "msg": "Exact out amount doesn't match"
+    },
+    {
+      "code": 6018,
+      "name": "SourceAndDestinationMintCannotBeTheSame",
+      "msg": "Source mint and destination mint cannot the same"
+    },
+    {
+      "code": 6019,
+      "name": "InvalidMint",
+      "msg": "Invalid mint"
+    },
+    {
+      "code": 6020,
+      "name": "InvalidProgramAuthority",
+      "msg": "Invalid program authority"
+    },
+    {
+      "code": 6021,
+      "name": "InvalidOutputTokenAccount",
+      "msg": "Invalid output token account"
+    },
+    {
+      "code": 6022,
+      "name": "InvalidFeeWallet",
+      "msg": "Invalid fee wallet"
+    },
+    {
+      "code": 6023,
+      "name": "InvalidAuthority",
+      "msg": "Invalid authority"
+    },
+    {
+      "code": 6024,
+      "name": "InsufficientFunds",
+      "msg": "Insufficient funds"
+    },
+    {
+      "code": 6025,
+      "name": "InvalidTokenAccount",
+      "msg": "Invalid token account"
+    },
+    {
+      "code": 6026,
+      "name": "BondingCurveAlreadyCompleted",
+      "msg": "Bonding curve already completed"
+    },
+    {
+      "code": 6027,
+      "name": "IncorrectSwapProgramId",
+      "msg": "Swap program ID is invalid"
+    }
+  ],
+  "types": [
+    {
+      "name": "FeeEvent",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "account",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RemainingAccountsInfo",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "slices",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "RemainingAccountsSlice"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "RemainingAccountsSlice",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "accounts_type",
+            "type": "u8"
+          },
+          {
+            "name": "length",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AccountsType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "TransferHookA"
+          },
+          {
+            "name": "TransferHookB"
+          },
+          {
+            "name": "TransferHookReward"
+          },
+          {
+            "name": "TransferHookInput"
+          },
+          {
+            "name": "TransferHookIntermediate"
+          },
+          {
+            "name": "TransferHookOutput"
+          },
+          {
+            "name": "SupplementalTickArrays"
+          },
+          {
+            "name": "SupplementalTickArraysOne"
+          },
+          {
+            "name": "SupplementalTickArraysTwo"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DefiTunaAccountsType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "TransferHookA"
+          },
+          {
+            "name": "TransferHookB"
+          },
+          {
+            "name": "TransferHookInput"
+          },
+          {
+            "name": "TransferHookIntermediate"
+          },
+          {
+            "name": "TransferHookOutput"
+          },
+          {
+            "name": "SupplementalTickArrays"
+          },
+          {
+            "name": "SupplementalTickArraysOne"
+          },
+          {
+            "name": "SupplementalTickArraysTwo"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoutePlanStep",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "swap",
+            "type": {
+              "defined": {
+                "name": "Swap"
+              }
+            }
+          },
+          {
+            "name": "percent",
+            "type": "u8"
+          },
+          {
+            "name": "input_index",
+            "type": "u8"
+          },
+          {
+            "name": "output_index",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RoutePlanStepV2",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "swap",
+            "type": {
+              "defined": {
+                "name": "Swap"
+              }
+            }
+          },
+          {
+            "name": "bps",
+            "type": "u16"
+          },
+          {
+            "name": "input_index",
+            "type": "u8"
+          },
+          {
+            "name": "output_index",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Side",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Bid"
+          },
+          {
+            "name": "Ask"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BisonFiPredictSide",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Yes"
+          },
+          {
+            "name": "No"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Swap",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Saber"
+          },
+          {
+            "name": "SaberAddDecimalsDeposit"
+          },
+          {
+            "name": "SaberAddDecimalsWithdraw"
+          },
+          {
+            "name": "TokenSwap"
+          },
+          {
+            "name": "Sencha"
+          },
+          {
+            "name": "Step"
+          },
+          {
+            "name": "Cropper"
+          },
+          {
+            "name": "Raydium"
+          },
+          {
+            "name": "Crema",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Lifinity"
+          },
+          {
+            "name": "Mercurial"
+          },
+          {
+            "name": "Cykura"
+          },
+          {
+            "name": "Serum",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "MarinadeDeposit"
+          },
+          {
+            "name": "MarinadeUnstake"
+          },
+          {
+            "name": "Aldrin",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "AldrinV2",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Whirlpool",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Invariant",
+            "fields": [
+              {
+                "name": "x_to_y",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Meteora"
+          },
+          {
+            "name": "GooseFX"
+          },
+          {
+            "name": "DeltaFi",
+            "fields": [
+              {
+                "name": "stable",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Balansol"
+          },
+          {
+            "name": "MarcoPolo",
+            "fields": [
+              {
+                "name": "x_to_y",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Dradex",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "LifinityV2"
+          },
+          {
+            "name": "RaydiumClmm"
+          },
+          {
+            "name": "Openbook",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Phoenix",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Symmetry",
+            "fields": [
+              {
+                "name": "from_token_id",
+                "type": "u64"
+              },
+              {
+                "name": "to_token_id",
+                "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "TokenSwapV2"
+          },
+          {
+            "name": "HeliumTreasuryManagementRedeemV0"
+          },
+          {
+            "name": "StakeDexStakeWrappedSol"
+          },
+          {
+            "name": "StakeDexSwapViaStake",
+            "fields": [
+              {
+                "name": "bridge_stake_seed",
+                "type": "u32"
+              }
+            ]
+          },
+          {
+            "name": "GooseFXV2"
+          },
+          {
+            "name": "Perps"
+          },
+          {
+            "name": "PerpsAddLiquidity"
+          },
+          {
+            "name": "PerpsRemoveLiquidity"
+          },
+          {
+            "name": "MeteoraDlmm"
+          },
+          {
+            "name": "OpenBookV2",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "RaydiumClmmV2"
+          },
+          {
+            "name": "StakeDexPrefundWithdrawStakeAndDepositStake",
+            "fields": [
+              {
+                "name": "bridge_stake_seed",
+                "type": "u32"
+              }
+            ]
+          },
+          {
+            "name": "Clone",
+            "fields": [
+              {
+                "name": "pool_index",
+                "type": "u8"
+              },
+              {
+                "name": "quantity_is_input",
+                "type": "bool"
+              },
+              {
+                "name": "quantity_is_collateral",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "SanctumS",
+            "fields": [
+              {
+                "name": "src_lst_value_calc_accs",
+                "type": "u8"
+              },
+              {
+                "name": "dst_lst_value_calc_accs",
+                "type": "u8"
+              },
+              {
+                "name": "src_lst_index",
+                "type": "u32"
+              },
+              {
+                "name": "dst_lst_index",
+                "type": "u32"
+              }
+            ]
+          },
+          {
+            "name": "SanctumSAddLiquidity",
+            "fields": [
+              {
+                "name": "lst_value_calc_accs",
+                "type": "u8"
+              },
+              {
+                "name": "lst_index",
+                "type": "u32"
+              }
+            ]
+          },
+          {
+            "name": "SanctumSRemoveLiquidity",
+            "fields": [
+              {
+                "name": "lst_value_calc_accs",
+                "type": "u8"
+              },
+              {
+                "name": "lst_index",
+                "type": "u32"
+              }
+            ]
+          },
+          {
+            "name": "RaydiumCP"
+          },
+          {
+            "name": "WhirlpoolSwapV2",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              },
+              {
+                "name": "remaining_accounts_info",
+                "type": {
+                  "option": {
+                    "defined": {
+                      "name": "RemainingAccountsInfo"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "OneIntro"
+          },
+          {
+            "name": "PumpWrappedBuy"
+          },
+          {
+            "name": "PumpWrappedSell"
+          },
+          {
+            "name": "PerpsV2"
+          },
+          {
+            "name": "PerpsV2AddLiquidity"
+          },
+          {
+            "name": "PerpsV2RemoveLiquidity"
+          },
+          {
+            "name": "MoonshotWrappedBuy"
+          },
+          {
+            "name": "MoonshotWrappedSell"
+          },
+          {
+            "name": "StabbleStableSwap"
+          },
+          {
+            "name": "StabbleWeightedSwap"
+          },
+          {
+            "name": "Obric",
+            "fields": [
+              {
+                "name": "x_to_y",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "FoxBuyFromEstimatedCost"
+          },
+          {
+            "name": "FoxClaimPartial",
+            "fields": [
+              {
+                "name": "is_y",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "SolFi",
+            "fields": [
+              {
+                "name": "is_quote_to_base",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "SolayerDelegateNoInit"
+          },
+          {
+            "name": "SolayerUndelegateNoInit"
+          },
+          {
+            "name": "TokenMill",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "DaosFunBuy"
+          },
+          {
+            "name": "DaosFunSell"
+          },
+          {
+            "name": "ZeroFi"
+          },
+          {
+            "name": "StakeDexWithdrawWrappedSol"
+          },
+          {
+            "name": "VirtualsBuy"
+          },
+          {
+            "name": "VirtualsSell"
+          },
+          {
+            "name": "Perena",
+            "fields": [
+              {
+                "name": "in_index",
+                "type": "u8"
+              },
+              {
+                "name": "out_index",
+                "type": "u8"
+              }
+            ]
+          },
+          {
+            "name": "PumpSwapBuy"
+          },
+          {
+            "name": "PumpSwapSell"
+          },
+          {
+            "name": "Gamma"
+          },
+          {
+            "name": "MeteoraDlmmSwapV2",
+            "fields": [
+              {
+                "name": "remaining_accounts_info",
+                "type": {
+                  "defined": {
+                    "name": "RemainingAccountsInfo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Woofi"
+          },
+          {
+            "name": "MeteoraDammV2"
+          },
+          {
+            "name": "MeteoraDynamicBondingCurveSwap"
+          },
+          {
+            "name": "StabbleStableSwapV2"
+          },
+          {
+            "name": "StabbleWeightedSwapV2"
+          },
+          {
+            "name": "RaydiumLaunchlabBuy",
+            "fields": [
+              {
+                "name": "share_fee_rate",
+                "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "RaydiumLaunchlabSell",
+            "fields": [
+              {
+                "name": "share_fee_rate",
+                "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "BoopdotfunWrappedBuy"
+          },
+          {
+            "name": "BoopdotfunWrappedSell"
+          },
+          {
+            "name": "Plasma",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "GoonFi",
+            "fields": [
+              {
+                "name": "is_bid",
+                "type": "bool"
+              },
+              {
+                "name": "blacklist_bump",
+                "type": "u8"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFi",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u64"
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "MeteoraDynamicBondingCurveSwapWithRemainingAccounts"
+          },
+          {
+            "name": "TesseraV",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "PumpWrappedBuyV2"
+          },
+          {
+            "name": "PumpWrappedSellV2"
+          },
+          {
+            "name": "PumpSwapBuyV2"
+          },
+          {
+            "name": "PumpSwapSellV2"
+          },
+          {
+            "name": "Heaven",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "SolFiV2",
+            "fields": [
+              {
+                "name": "is_quote_to_base",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Aquifer"
+          },
+          {
+            "name": "PumpWrappedBuyV3"
+          },
+          {
+            "name": "PumpWrappedSellV3"
+          },
+          {
+            "name": "PumpSwapBuyV3"
+          },
+          {
+            "name": "PumpSwapSellV3"
+          },
+          {
+            "name": "JupiterLendDeposit"
+          },
+          {
+            "name": "JupiterLendRedeem"
+          },
+          {
+            "name": "DefiTuna",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              },
+              {
+                "name": "remaining_accounts_info",
+                "type": {
+                  "option": {
+                    "defined": {
+                      "name": "RemainingAccountsInfo"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "AlphaQ",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "RaydiumV2"
+          },
+          {
+            "name": "SarosDlmm",
+            "fields": [
+              {
+                "name": "swap_for_y",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Futarchy",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "MeteoraDammV2WithRemainingAccounts"
+          },
+          {
+            "name": "Obsidian"
+          },
+          {
+            "name": "WhaleStreet",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "DynamicV1",
+            "fields": [
+              {
+                "name": "candidate_swaps",
+                "type": {
+                  "vec": {
+                    "defined": {
+                      "name": "CandidateSwap"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "best_position",
+                "type": {
+                  "option": "u8"
+                }
+              }
+            ]
+          },
+          {
+            "name": "PumpWrappedBuyV4"
+          },
+          {
+            "name": "PumpWrappedSellV4"
+          },
+          {
+            "name": "CarrotIssue"
+          },
+          {
+            "name": "CarrotRedeem"
+          },
+          {
+            "name": "Manifest",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "BisonFi",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiV2",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u64"
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PerenaStar",
+            "fields": [
+              {
+                "name": "is_mint",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "JupiterRfqV2",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              },
+              {
+                "name": "fill_data",
+                "type": "bytes"
+              }
+            ]
+          },
+          {
+            "name": "GoonFiV2",
+            "fields": [
+              {
+                "name": "is_bid",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Scorch",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u128"
+              }
+            ]
+          },
+          {
+            "name": "VaultLiquidUnstake",
+            "fields": [
+              {
+                "name": "lst_amounts",
+                "type": {
+                  "array": [
+                    "u64",
+                    5
+                  ]
+                }
+              },
+              {
+                "name": "seed",
+                "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "XOrca"
+          },
+          {
+            "name": "Quantum",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "WhaleStreetV2",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              },
+              {
+                "name": "auth_amount_in",
+                "type": "u64"
+              },
+              {
+                "name": "auth",
+                "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "Riptide",
+            "fields": [
+              {
+                "name": "amount_is_token_a",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "RunnerRodeo"
+          },
+          {
+            "name": "TaurusFi",
+            "fields": [
+              {
+                "name": "is_base_in",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Omnipair"
+          },
+          {
+            "name": "MSwap"
+          },
+          {
+            "name": "Hylo",
+            "fields": [
+              {
+                "name": "swap_type",
+                "type": {
+                  "defined": {
+                    "name": "HyloSwapType"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "VoltrDeposit"
+          },
+          {
+            "name": "VoltrWithdraw"
+          },
+          {
+            "name": "SanctumSV2",
+            "fields": [
+              {
+                "name": "src_lst_value_calc_accs",
+                "type": "u8"
+              },
+              {
+                "name": "dst_lst_value_calc_accs",
+                "type": "u8"
+              },
+              {
+                "name": "src_lst_index",
+                "type": "u32"
+              },
+              {
+                "name": "dst_lst_index",
+                "type": "u32"
+              }
+            ]
+          },
+          {
+            "name": "LemmingsFi",
+            "fields": [
+              {
+                "name": "is_base_in",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ScaleVmmBuy"
+          },
+          {
+            "name": "ScaleVmmSell"
+          },
+          {
+            "name": "ScaleAmmBuy"
+          },
+          {
+            "name": "ScaleAmmSell"
+          },
+          {
+            "name": "BisonFiV2",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Trends"
+          },
+          {
+            "name": "HumaDeposit"
+          },
+          {
+            "name": "HumaInstantWithdraw"
+          },
+          {
+            "name": "Kipseli",
+            "fields": [
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "DynamicV2",
+            "fields": [
+              {
+                "name": "candidate_swaps",
+                "type": {
+                  "vec": {
+                    "defined": {
+                      "name": "CandidateSwapWithBps"
+                    }
+                  }
+                }
+              },
+              {
+                "name": "max_split_quote_calls",
+                "type": "u8"
+              },
+              {
+                "name": "max_split_candidates",
+                "type": "u8"
+              }
+            ]
+          },
+          {
+            "name": "PumpSwapBuyV3WithCashbackClaim"
+          },
+          {
+            "name": "PumpSwapSellV3WithCashbackClaim"
+          },
+          {
+            "name": "PumpWrappedBuyV4WithCashbackClaim"
+          },
+          {
+            "name": "PumpWrappedSellV4WithCashbackClaim"
+          },
+          {
+            "name": "GoonFiV3",
+            "fields": [
+              {
+                "name": "is_bid",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PumpWrappedBuyV5",
+            "fields": [
+              {
+                "name": "claim_cashback",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PumpWrappedSellV5",
+            "fields": [
+              {
+                "name": "claim_cashback",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ZeroFiSwapV2"
+          },
+          {
+            "name": "BisonFiPredict",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "BisonFiPredictSide"
+                  }
+                }
+              },
+              {
+                "name": "is_buy",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ByrealDynamicV3"
+          },
+          {
+            "name": "Flux",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u64"
+              },
+              {
+                "name": "base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "VaultLiquidSellLst"
+          },
+          {
+            "name": "VaultLiquidBuyLst",
+            "fields": [
+              {
+                "name": "lst_amount",
+                "type": "u64"
+              }
+            ]
+          },
+          {
+            "name": "KipseliV2",
+            "fields": [
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Deriverse",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              },
+              {
+                "name": "instr_id",
+                "type": "u32"
+              }
+            ]
+          },
+          {
+            "name": "Hadron",
+            "fields": [
+              {
+                "name": "is_x",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "BinaryFi"
+          },
+          {
+            "name": "Metric",
+            "fields": [
+              {
+                "name": "zero_for_one",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "JupiterLendDexSwap",
+            "fields": [
+              {
+                "name": "swap0to1",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Gatorswap",
+            "fields": [
+              {
+                "name": "base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Flint",
+            "fields": [
+              {
+                "name": "is_global",
+                "type": "bool"
+              },
+              {
+                "name": "taker_buy",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "Denali",
+            "fields": [
+              {
+                "name": "base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PerenaStarV2Deposit"
+          },
+          {
+            "name": "PerenaStarV2WithdrawFromExternal",
+            "fields": [
+              {
+                "name": "external_liquidity_source",
+                "type": "u8"
+              }
+            ]
+          },
+          {
+            "name": "SanctumSols",
+            "fields": [
+              {
+                "name": "swap_type",
+                "type": {
+                  "defined": {
+                    "name": "SanctumSolsSwapType"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "HyloV2",
+            "fields": [
+              {
+                "name": "swap_type",
+                "type": {
+                  "defined": {
+                    "name": "HyloSwapType"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "SanctumPamm"
+          },
+          {
+            "name": "Archer",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "TrenchWrappedBuy"
+          },
+          {
+            "name": "TrenchWrappedSell"
+          },
+          {
+            "name": "BisonFiMarketBacked",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "TesseraVV2",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "Stableswap"
+          },
+          {
+            "name": "BinaryFiV2"
+          },
+          {
+            "name": "KipseliV3",
+            "fields": [
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PerenaStarV2TrancheDeposit",
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "defined": {
+                    "name": "PerenaTrancheKind"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "PerenaStarV2TrancheWithdrawFromExternal",
+            "fields": [
+              {
+                "name": "kind",
+                "type": {
+                  "defined": {
+                    "name": "PerenaTrancheKind"
+                  }
+                }
+              },
+              {
+                "name": "external_liquidity_source",
+                "type": {
+                  "option": "u8"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Quay",
+            "fields": [
+              {
+                "name": "sell_base",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouter",
+            "fields": [
+              {
+                "name": "claimed_ms",
+                "type": "u64"
+              },
+              {
+                "name": "seed_rng",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    16
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouterV2",
+            "fields": [
+              {
+                "name": "router_id",
+                "type": "u64"
+              },
+              {
+                "name": "claimed_ms",
+                "type": "u64"
+              },
+              {
+                "name": "seed_rng",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    16
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PumpWrappedBuyV6",
+            "fields": [
+              {
+                "name": "claim_cashback",
+                "type": "bool"
+              },
+              {
+                "name": "allow_partial_fill",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HyloRouter"
+          },
+          {
+            "name": "Memefun",
+            "fields": [
+              {
+                "name": "quote_to_base",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouterV3",
+            "fields": [
+              {
+                "name": "router_id",
+                "type": "u64"
+              },
+              {
+                "name": "generation",
+                "type": "u64"
+              },
+              {
+                "name": "minted",
+                "type": "u64"
+              },
+              {
+                "name": "expiry",
+                "type": "u64"
+              },
+              {
+                "name": "seed_rng",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    16
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PumpWrappedBuyV7",
+            "fields": [
+              {
+                "name": "allow_partial_fill",
+                "type": "bool"
+              },
+              {
+                "name": "close_user_volume_accumulator",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PumpWrappedSellV6",
+            "fields": [
+              {
+                "name": "close_user_volume_accumulator",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PumpSwapBuyV4",
+            "fields": [
+              {
+                "name": "close_user_volume_accumulator",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "PumpSwapSellV4",
+            "fields": [
+              {
+                "name": "close_user_volume_accumulator",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ZeroFiSwapV3"
+          },
+          {
+            "name": "DenaliV2",
+            "fields": [
+              {
+                "name": "base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "QuantumV2",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "DrFraudsworthSolBuy"
+          },
+          {
+            "name": "DrFraudsworthSolSell",
+            "fields": [
+              {
+                "name": "is_zig",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "DrFraudsworthSplBuy"
+          },
+          {
+            "name": "DrFraudsworthSplSell"
+          },
+          {
+            "name": "DrFraudsworthVaultConvert"
+          },
+          {
+            "name": "BisonFiMarketBackedV2",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "GoonFiV4",
+            "fields": [
+              {
+                "name": "is_bid",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "BisonFiMarketBackedV3",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "KipseliV4",
+            "fields": [
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ScorchV2",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u128"
+              }
+            ]
+          },
+          {
+            "name": "TesseraVV3",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "QuantumV3",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "MeteoraDlmmPro",
+            "fields": [
+              {
+                "name": "remaining_accounts_info",
+                "type": {
+                  "defined": {
+                    "name": "RemainingAccountsInfo"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "HyloRouterV2"
+          },
+          {
+            "name": "BinaryFiV3"
+          },
+          {
+            "name": "HadronV2",
+            "fields": [
+              {
+                "name": "is_x",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ObsidianV2"
+          },
+          {
+            "name": "RiptideV2",
+            "fields": [
+              {
+                "name": "amount_is_token_a",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "BinaryFiV4"
+          },
+          {
+            "name": "LendReferralDepositUnderlying"
+          },
+          {
+            "name": "LendReferralRedeemToUnderlying"
+          },
+          {
+            "name": "LendReferralDepositFToken"
+          },
+          {
+            "name": "LendReferralRedeemToFToken"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PerenaTrancheKind",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Junior"
+          },
+          {
+            "name": "Senior"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CandidateSwapWithBps",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "candidate_swap",
+            "type": {
+              "defined": {
+                "name": "CandidateSwap"
+              }
+            }
+          },
+          {
+            "name": "bps",
+            "type": "u32"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CandidateSwap",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "HumidiFi",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u64"
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "TesseraV",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiV2",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u64"
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "RaydiumV2"
+          },
+          {
+            "name": "RaydiumClmm"
+          },
+          {
+            "name": "Whirlpool",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ZeroFi"
+          },
+          {
+            "name": "BisonFiV2",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "GoonFiV2",
+            "fields": [
+              {
+                "name": "is_bid",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "GoonFiV3",
+            "fields": [
+              {
+                "name": "is_bid",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "WhirlpoolV2",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              },
+              {
+                "name": "remaining_accounts_info",
+                "type": {
+                  "option": {
+                    "defined": {
+                      "name": "RemainingAccountsInfo"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "ZeroFiSwapV2"
+          },
+          {
+            "name": "BisonFiMarketBacked",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "RaydiumClmmV2"
+          },
+          {
+            "name": "TesseraVV2",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouter",
+            "fields": [
+              {
+                "name": "claimed_ms",
+                "type": "u64"
+              },
+              {
+                "name": "seed_rng",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    16
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouterV2",
+            "fields": [
+              {
+                "name": "router_id",
+                "type": "u64"
+              },
+              {
+                "name": "claimed_ms",
+                "type": "u64"
+              },
+              {
+                "name": "seed_rng",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    16
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouterV3",
+            "fields": [
+              {
+                "name": "router_id",
+                "type": "u64"
+              },
+              {
+                "name": "generation",
+                "type": "u64"
+              },
+              {
+                "name": "minted",
+                "type": "u64"
+              },
+              {
+                "name": "expiry",
+                "type": "u64"
+              },
+              {
+                "name": "seed_rng",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    16
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ZeroFiSwapV3"
+          },
+          {
+            "name": "BisonFiMarketBackedV2",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "GoonFiV4",
+            "fields": [
+              {
+                "name": "is_bid",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "BisonFiMarketBackedV3",
+            "fields": [
+              {
+                "name": "a_to_b",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "TesseraVV3",
+            "fields": [
+              {
+                "name": "side",
+                "type": {
+                  "defined": {
+                    "name": "Side"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "SanctumSolsSwapType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Mint"
+          },
+          {
+            "name": "Claim"
+          },
+          {
+            "name": "ClaimHolding"
+          }
+        ]
+      }
+    },
+    {
+      "name": "HyloSwapType",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "MintStable"
+          },
+          {
+            "name": "RedeemStable"
+          },
+          {
+            "name": "MintLever"
+          },
+          {
+            "name": "RedeemLever"
+          },
+          {
+            "name": "SwapStableToLever"
+          },
+          {
+            "name": "SwapLeverToStable"
+          },
+          {
+            "name": "StabilityPoolDeposit"
+          },
+          {
+            "name": "StabilityPoolWithdraw"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SwapEvent",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "amm",
+            "type": "pubkey"
+          },
+          {
+            "name": "input_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "input_amount",
+            "type": "u64"
+          },
+          {
+            "name": "output_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "output_amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SwapEventV2",
+      "docs": [
+        "Changing these fields breaks downstream IDL users and Ultra, which parses",
+        "this event by hardcoded byte offset. Ship the matching `parseSwapEvents`",
+        "change in jup-ag/swap-api first."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "input_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "input_amount",
+            "type": "u64"
+          },
+          {
+            "name": "output_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "output_amount",
+            "type": "u64"
+          },
+          {
+            "name": "amm",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SwapsEvent",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "swap_events",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "SwapEventV2"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TokenLedger",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "token_account",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BestSwapOutAmountViolation",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "expected_out_amount",
+            "type": "u64"
+          },
+          {
+            "name": "out_amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CandidateSwapResult",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "OutAmount",
+            "fields": [
+              "u64"
+            ]
+          },
+          {
+            "name": "ProgramError",
+            "fields": [
+              "u64"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "CandidateSwapResults",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "results",
+            "type": {
+              "vec": {
+                "defined": {
+                  "name": "CandidateSwapResult"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "CandidateSwapQuoteError",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "candidate_index",
+            "type": "u64"
+          },
+          {
+            "name": "in_amount",
+            "type": "u64"
+          },
+          {
+            "name": "error_code",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ]
 }
