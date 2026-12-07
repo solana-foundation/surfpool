@@ -1,5 +1,5 @@
 protocol: HumidiFi
-# HumidiFi ships no program semver; these vaults belong to schema-8 market accounts.
+# HumidiFi ships no program semver; these vaults belong to schema-8 and schema-9 market accounts.
 version: v8
 account_type: TokenAccount
 
@@ -68,11 +68,13 @@ templates:
       The input-side vault only receives tokens, so lowering it leaves that direction's output
       unchanged.
 
-      HumidiFi prices against its payout inventory: a thin payout vault that can still settle cuts
-      the quoted output drastically. An empty payout vault rejects the swap, usually with HumidiFi
-      custom error 49 (0x31); some markets leave it to the token transfer, which fails with the
-      token program's InsufficientFunds (custom error 1). Emptying both vaults rejects every swap
-      with custom error 310 (0x136).
+      Most markets price against their payout inventory: there a thin payout vault that can still
+      settle cuts the quoted output drastically. A market that stores no inventory curve, such as
+      SOL / USDC, keeps its price until the vault cannot pay, so do not promise a smaller quote
+      there. An empty payout vault rejects the swap, usually with HumidiFi custom error 49 (0x31);
+      some markets leave it to the token transfer, which fails with the token program's
+      InsufficientFunds (custom error 1). Emptying both vaults rejects every swap with custom error
+      310 (0x136).
       This does not set the mid-price; use humidifi-price for that.
 
       UNIT: the mint's smallest unit. 25 USDC is 25000000; 0.5 SOL is 500000000. The token accounts

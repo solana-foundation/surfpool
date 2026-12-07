@@ -6,8 +6,9 @@ quote current on its own once a scenario overrides a market.
 
 HumidiFi publishes no IDL. Every market word it reads is stored XORed with a fixed per-offset key,
 so the templates write through raw offsets with `u64_xor` encodings; the values you pass stay
-plaintext. Program `9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp`, schema-8 market accounts
-(1728 bytes, version word 8 at offset 1720).
+plaintext. Program `9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp`, schema-8 and schema-9 market
+accounts (1728 bytes, version word 8 or 9 at offset 1720); the templates write the same offsets on
+both.
 
 ## Template index
 
@@ -131,7 +132,8 @@ undo the swap and manufacture or erase inventory.
 
 1. In `humidifi-vault-balance`, choose the base vault to block users buying the base token, or the
    quote vault to block users selling it.
-2. Lower the balance to `0`, or to a thin amount to watch the quote shrink first.
+2. Lower the balance to `0`. On a market that prices against its inventory, a thin amount shows the
+   quote shrinking first.
 3. Apply it once, then confirm the affected direction fails and the opposite direction still fills.
 
 # Recipes
@@ -181,10 +183,11 @@ amount:  0
 ```
 
 The base vault pays quote-to-base swaps, the quote vault pays base-to-quote swaps. Lowering the
-input-side vault leaves that direction unchanged. A thin payout vault still settles but quotes much
-less, because HumidiFi prices against its inventory: at 0.5% of the stored base inventory a buy
-returns roughly a thousandth of its output. This is not an AMM reserve formula; use
-`humidifi-price` to move the mid.
+input-side vault leaves that direction unchanged. A thin payout vault still settles. On a market
+that prices against its inventory it quotes much less: on PENGU / USDC and WET / USDC, at 0.5% of
+the stored base inventory a buy returns roughly a thousandth of its output. A market that stores no
+inventory curve keeps its price until the vault cannot pay; SOL / USDC is one. This is not an AMM
+reserve formula; use `humidifi-price` to move the mid.
 
 # Troubleshooting
 

@@ -34,6 +34,8 @@ const PROGRAMDATA: Pubkey = Pubkey::from_str_const("G9S64i58RRWJA28vZiNhnP56Ux4E
 
 const MARKET_SIZE: usize = 1728;
 const LAYOUT_TAG: [u8; 8] = [44, 90, 19, 124, 56, 111, 47, 150];
+/// The schema versions (offset 1720) whose markets the templates are proven on.
+const SCHEMAS: [u64; 2] = [8, 9];
 const FAIR_VALUE_MASK: u64 = 0xb957_ed15_dc87_7426;
 const SLOT_MASK: u64 = 0x6e9d_e2b3_0b19_f1ea;
 const PUBKEY_MASKS: [u64; 4] = [
@@ -182,11 +184,11 @@ struct MarketDef {
 const FEATURED_MARKETS: [MarketDef; 4] = [
     MarketDef {
         pair: "SOL / USDC",
-        market: Pubkey::from_str_const("FksffEqnBRixYGR791Qw2MgdU7zNCpHVFYBL4Fa4qVuH"),
+        market: Pubkey::from_str_const("8sKQHfjNhvmAw94PhfvfMcytmqW6jmxvwieYyzXCCPu"),
         base_mint: Pubkey::from_str_const("So11111111111111111111111111111111111111112"),
         quote_mint: Pubkey::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
-        base_vault: Pubkey::from_str_const("C3FzbX9n1YD2dow2dCmEv5uNyyf22Gb3TLAEqGBhw5fY"),
-        quote_vault: Pubkey::from_str_const("3RWFAQBRkNGq7CMGcTLK3kXDgFTe9jgMeFYqk8nHwcWh"),
+        base_vault: Pubkey::from_str_const("H292B1VbSvD6GuUmSvUvfQstg1Acfzog796uQ7d1ccCw"),
+        quote_vault: Pubkey::from_str_const("A3C9xwv4Hfx92M5HQpxUiibSqCa5pYhD2kTwnU5fEPq"),
     },
     MarketDef {
         pair: "PENGU / USDC",
@@ -642,7 +644,11 @@ async fn humidifi_templates_write_only_proven_bytes_on_every_market() {
         assert_eq!(fetched[0].owner, PROGRAM, "{address}");
         assert_eq!(data.len(), MARKET_SIZE, "{address}");
         assert_eq!(&data[8..16], &LAYOUT_TAG, "{address} lost the layout tag");
-        assert_eq!(word(data, 1720), 8, "{address} is no longer schema 8");
+        assert!(
+            SCHEMAS.contains(&word(data, 1720)),
+            "{address} is schema {}, which the templates are not proven on",
+            word(data, 1720)
+        );
         for (vault_offset, mint_offset, vault, account) in [
             (480, 416, base_vault, &fetched[1]),
             (448, 384, quote_vault, &fetched[2]),
@@ -736,7 +742,12 @@ async fn humidifi_featured_markets_match_their_market_accounts() {
         assert_eq!(a[0].owner, PROGRAM, "{}", def.pair);
         assert_eq!(data.len(), MARKET_SIZE, "{}", def.pair);
         assert_eq!(&data[8..16], &LAYOUT_TAG, "{}", def.pair);
-        assert_eq!(word(data, 1720), 8, "{} is no longer schema 8", def.pair);
+        assert!(
+            SCHEMAS.contains(&word(data, 1720)),
+            "{} is schema {}, which the templates are not proven on",
+            def.pair,
+            word(data, 1720)
+        );
         for (offset, expected, what) in [
             (384, def.quote_mint, "quote mint"),
             (416, def.base_mint, "base mint"),

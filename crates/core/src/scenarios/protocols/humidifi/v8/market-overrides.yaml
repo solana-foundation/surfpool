@@ -1,5 +1,5 @@
 protocol: HumidiFi
-# HumidiFi ships no program semver; these offsets describe schema-8 market accounts.
+# HumidiFi ships no program semver; these offsets describe schema-8 and schema-9 market accounts.
 version: v8
 account_type: MarketState
 
