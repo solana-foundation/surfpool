@@ -190,6 +190,16 @@ impl AccountUpdatePolicy {
     }
 }
 
+/// `message` as Agave sanitizes it, with V0 lookup tables left unresolved.
+fn sanitize_message(message: &VersionedMessage) -> Option<SanitizedMessage> {
+    SanitizedMessage::try_new(
+        SanitizedVersionedMessage::try_from(message.clone()).ok()?,
+        SimpleAddressLoader::Enabled(LoadedAddresses::default()),
+        &agave_reserved_account_keys::ReservedAccountKeys::new_all_activated().active,
+    )
+    .ok()
+}
+
 /// Decodes `body` as `account_type`'s IDL-declared shape, returning the leftover bytes.
 fn decode_account_body<'a>(
     account_type: &IdlTypeDef,
@@ -2349,6 +2359,12 @@ impl SurfnetSvm {
         self.validate_message_blockhash(&tx.message)
     }
 
+    /// The durable nonce account `message` advances, if it advances one.
+    pub fn durable_nonce_address(message: &VersionedMessage) -> Option<Pubkey> {
+        #[allow(deprecated)]
+        sanitize_message(message)?.get_durable_nonce().copied()
+    }
+
     /// Validates a message's lifetime the way `validate_transaction_blockhash` does a transaction's.
     pub fn validate_message_blockhash(&self, message: &VersionedMessage) -> bool {
         self.skip_blockhash_check
@@ -2361,17 +2377,7 @@ impl SurfnetSvm {
     ///
     /// V0 lookup tables are left unresolved, so a nonce account loaded from one is not found.
     fn check_durable_nonce(&self, message: &VersionedMessage) -> bool {
-        let Some(message) = SanitizedVersionedMessage::try_from(message.clone())
-            .ok()
-            .and_then(|message| {
-                SanitizedMessage::try_new(
-                    message,
-                    SimpleAddressLoader::Enabled(LoadedAddresses::default()),
-                    &agave_reserved_account_keys::ReservedAccountKeys::new_all_activated().active,
-                )
-                .ok()
-            })
-        else {
+        let Some(message) = sanitize_message(message) else {
             return false;
         };
         message
