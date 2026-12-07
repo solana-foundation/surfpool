@@ -7,7 +7,7 @@ use std::{
     },
     str::FromStr,
     sync::Arc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use agave_feature_set::FeatureSet;
@@ -533,6 +533,13 @@ impl ReadSlot {
 
 #[allow(deprecated)]
 use solana_sysvar::recent_blockhashes::MAX_ENTRIES;
+
+/// Largest snapshot body [`SurfnetSvm::fetch_snapshot_from_url`] will download.
+const MAX_SNAPSHOT_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
+/// Time allowed to establish a connection to a snapshot URL.
+const SNAPSHOT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time allowed for a whole snapshot download, from request to last byte.
+const SNAPSHOT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[allow(deprecated)]
 pub const MAX_RECENT_BLOCKHASHES_STANDARD: usize = MAX_ENTRIES;
@@ -5024,18 +5031,50 @@ impl SurfnetSvm {
         (tx, rx)
     }
 
+    /// Downloads a JSON account snapshot from `snapshot_url` and parses it.
+    ///
+    /// Fails if the server returns a non-success status, takes longer than
+    /// 10 seconds to connect or 5 minutes to finish, or sends a body larger
+    /// than 256 MiB.
     pub async fn fetch_snapshot_from_url(
         snapshot_url: &str,
     ) -> Result<
         std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>>,
         Box<dyn std::error::Error + Send + Sync>,
     > {
-        let response = reqwest::get(snapshot_url).await?;
-        let text = response.text().await?;
+        Self::fetch_snapshot_from_url_with_limit(snapshot_url, MAX_SNAPSHOT_DOWNLOAD_BYTES).await
+    }
 
-        // Parse the JSON snapshot data
+    async fn fetch_snapshot_from_url_with_limit(
+        snapshot_url: &str,
+        max_bytes: usize,
+    ) -> Result<
+        std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        let client = reqwest::Client::builder()
+            .connect_timeout(SNAPSHOT_CONNECT_TIMEOUT)
+            .timeout(SNAPSHOT_DOWNLOAD_TIMEOUT)
+            .build()?;
+        let mut response = client.get(snapshot_url).send().await?.error_for_status()?;
+
+        let too_large = || format!("snapshot exceeds the {max_bytes}-byte download limit");
+        // Content-Length is only an early rejection; the streamed byte count
+        // below is what enforces the limit.
+        let declared_len = response.content_length();
+        if declared_len.is_some_and(|len| len > max_bytes as u64) {
+            return Err(too_large().into());
+        }
+        let mut body = Vec::with_capacity(declared_len.unwrap_or(0) as usize);
+        while let Some(chunk) = response.chunk().await? {
+            if body.len() + chunk.len() > max_bytes {
+                return Err(too_large().into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+
         let snapshot: std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>> =
-            serde_json::from_str(&text)?;
+            serde_json::from_slice(&body)?;
 
         Ok(snapshot)
     }
@@ -10054,5 +10093,63 @@ mod tests {
             vec![other],
             "only the written account stops"
         );
+    }
+
+    /// Serves one HTTP response with a chunked body and no Content-Length,
+    /// so only the streamed byte count can reveal the body's size.
+    async fn serve_chunked_once(chunks: Vec<Vec<u8>>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            for chunk in chunks {
+                let _ = socket
+                    .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                    .await;
+                let _ = socket.write_all(&chunk).await;
+                let _ = socket.write_all(b"\r\n").await;
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        format!("http://{addr}/snapshot.json")
+    }
+
+    #[tokio::test]
+    async fn snapshot_download_rejects_body_over_limit_without_content_length() {
+        let url = serve_chunked_once(vec![vec![b' '; 600], vec![b' '; 600]]).await;
+
+        let err = SurfnetSvm::fetch_snapshot_from_url_with_limit(&url, 1024)
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("download limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_download_parses_body_within_limit() {
+        let url = serve_chunked_once(vec![
+            b"{\"11111111111111111111111111111111\":".to_vec(),
+            b"null}".to_vec(),
+        ])
+        .await;
+
+        let snapshot = SurfnetSvm::fetch_snapshot_from_url_with_limit(&url, 1024)
+            .await
+            .unwrap();
+
+        assert_eq!(snapshot.len(), 1);
+        assert!(snapshot["11111111111111111111111111111111"].is_none());
     }
 }
