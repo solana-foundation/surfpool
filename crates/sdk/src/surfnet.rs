@@ -180,9 +180,10 @@ impl SurfnetBuilder {
     /// [`CheatcodeFilter::all`] locks the whole surfnet: every `surfnet_*`
     /// method, `requestAirdrop`, the `snapshotSubscribe` WebSocket import,
     /// and the admin methods that stop the surfnet or load plugins, so it behaves like a plain validator RPC for every
-    /// client. [`CheatcodeFilter::list`] locks only those methods;
+    /// client. [`CheatcodeFilter::list`] locks only those methods, which may be
+    /// `surfnet_*` methods or the non-`surfnet_*` methods above;
     /// [`Self::start`] fails with [`SurfnetError::Startup`] if one of them
-    /// isn't a cheatcode.
+    /// can't be locked.
     ///
     /// Startup airdrops (the payer, [`Self::airdrop_addresses`]) still land,
     /// and [`Surfnet::stop`] still works: neither goes through RPC. To set up
