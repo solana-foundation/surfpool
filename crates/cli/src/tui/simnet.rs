@@ -815,7 +815,7 @@ fn show_fatal_error<B: Backend<Error = io::Error>>(
     loop {
         terminal.draw(|f| {
             ui(f, app);
-            render_fatal_error(f, app, error);
+            render_fatal_error(f, &app.colors, error);
         })?;
         if should_exit.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(());
@@ -828,17 +828,23 @@ fn show_fatal_error<B: Backend<Error = io::Error>>(
     }
 }
 
-fn render_fatal_error(f: &mut Frame, app: &App, error: &str) {
+fn render_fatal_error(f: &mut Frame, colors: &ColorTheme, error: &str) {
     let area = f.area();
     let width = area.width.saturating_sub(4).clamp(20, 100);
-    let inner_width = width.saturating_sub(4) as usize;
-    // Approximates the paragraph's wrapping: each source line fills ceil(len / width) rows.
-    let message_lines = error
-        .lines()
-        .map(|line| line.chars().count().div_ceil(inner_width.max(1)).max(1) as u16)
-        .sum::<u16>();
+    let block = Block::default()
+        .title(Line::from(" Startup failed ").alignment(Alignment::Center))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Red))
+        .style(Style::new().bg(colors.background))
+        .padding(Padding::new(1, 1, 1, 1));
+    let message = Paragraph::new(Text::from(error.to_string()))
+        .wrap(Wrap { trim: false })
+        .alignment(Alignment::Left);
+    // Borders and padding take two columns on each side.
+    let message_rows = message.line_count(width.saturating_sub(4)) as u16;
     // Message, blank line, prompt, plus borders and one line of vertical padding each side.
-    let height = (message_lines + 2 + 4).min(area.height);
+    let height = message_rows.saturating_add(2 + 4).min(area.height);
     let popup = Rect {
         x: area.x + (area.width.saturating_sub(width)) / 2,
         y: area.y + (area.height.saturating_sub(height)) / 2,
@@ -846,24 +852,20 @@ fn render_fatal_error(f: &mut Frame, app: &App, error: &str) {
         height,
     };
     f.render_widget(Clear, popup);
-    let block = Block::default()
-        .title(Line::from(" Startup failed ").alignment(Alignment::Center))
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Red))
-        .style(Style::new().bg(app.colors.background))
-        .padding(Padding::new(1, 1, 1, 1));
-    let text = Text::from(vec![
-        Line::from(error.to_string()),
-        Line::from(""),
-        Line::from("Press any key to exit").style(Style::default().fg(app.colors.light_gray)),
-    ]);
+    let inner = block.inner(popup);
+    f.render_widget(block, popup);
+    // The prompt keeps its row on a short terminal; the message is what gets clipped.
+    let [message_area, _, prompt_area] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    f.render_widget(message, message_area);
     f.render_widget(
-        Paragraph::new(text)
-            .block(block)
-            .wrap(Wrap { trim: false })
-            .alignment(Alignment::Left),
-        popup,
+        Paragraph::new(Line::from("Press any key to exit"))
+            .style(Style::default().fg(colors.light_gray)),
+        prompt_area,
     );
 }
 
@@ -1253,4 +1255,48 @@ fn render_footer(f: &mut Frame, app: &mut App, area: Rect) {
     let link =
         title_block(SURFPOOL_LINK, Alignment::Right).style(Style::new().fg(app.colors.white));
     f.render_widget(link, rects[1]);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+
+    fn rendered_text(error: &str, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let colors = ColorTheme::new_full_colors(&palette::tailwind::CYAN);
+        terminal
+            .draw(|f| render_fatal_error(f, &colors, error))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn startup_error_shows_every_word_and_the_prompt_when_wrapping_adds_rows() {
+        // Word wrapping leaves each row short of the popup width, so a row
+        // count of chars / width undercounts and used to clip the tail.
+        // The popup is 22 columns inside, so each 12-letter word takes a row
+        // of its own and wrapping uses about twice the rows that a
+        // character count predicts.
+        let error = ["startupplan1"; 12].join(" ") + " END_OF_ERROR";
+        let screen = rendered_text(&error, 30, 40);
+        assert!(screen.contains("END_OF_ERROR"), "{screen}");
+        assert!(screen.contains("Press any key to exit"), "{screen}");
+    }
+
+    #[test]
+    fn startup_error_keeps_the_exit_prompt_on_a_short_terminal() {
+        let error = "word ".repeat(200);
+        let screen = rendered_text(&error, 40, 10);
+        assert!(screen.contains("Press any key to exit"), "{screen}");
+    }
 }
