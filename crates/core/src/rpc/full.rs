@@ -5485,11 +5485,11 @@ mod tests {
                     ..RpcBlockConfig::default()
                 }))),
             )
-            .await
-            .unwrap();
+            .await;
 
-        assert!(
-            res.is_none(),
+        assert_eq!(
+            res,
+            Err(SurfpoolError::block_not_available(10).into()),
             "A confirmed getBlock request should not expose a slot newer than the confirmed slot"
         );
     }

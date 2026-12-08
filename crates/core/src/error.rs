@@ -479,6 +479,10 @@ impl SurfpoolError {
         })
     }
 
+    pub fn block_not_available(slot: Slot) -> Self {
+        Self(RpcCustomError::BlockNotAvailable { slot }.into())
+    }
+
     pub fn get_block(e: ClientError, block: Slot) -> Self {
         let mut error = Error::internal_error();
         error.data = Some(json!(format!(
