@@ -68,6 +68,7 @@ use solana_transaction_status::{
     TransactionConfirmationStatus as RpcTransactionConfirmationStatus, TransactionDetails,
     TransactionStatusMeta, UiConfirmedBlock, UiTransactionEncoding,
 };
+use solana_vote_interface::state::{VoteInit, VoteStateV4, VoteStateVersions};
 use spl_token_2022_interface::extension::{
     BaseStateWithExtensions, StateWithExtensions, interest_bearing_mint::InterestBearingConfig,
     scaled_ui_amount::ScaledUiAmountConfig,
@@ -99,6 +100,7 @@ use super::{
     SignatureSubscriptionType, SlotsUpdatesSubscriptionData, remote::SurfnetRemoteClient,
 };
 use crate::{
+    SURFPOOL_IDENTITY_PUBKEY, SURFPOOL_VOTE_PUBKEY,
     error::{AirdropError, SurfpoolError, SurfpoolResult},
     helpers::time_travel::{clock_for_slot, timestamp_seconds},
     rpc::utils::convert_transaction_metadata_from_canonical,
@@ -1546,6 +1548,7 @@ impl SurfnetSvm {
         }
         svm.register_builtin_template_idls();
         svm.reconstruct_sysvars();
+        svm.create_bootstrap_vote_account()?;
 
         Ok((svm, simnet_events_rx, geyser_events_rx))
     }
@@ -1599,6 +1602,36 @@ impl SurfnetSvm {
             self.slot_checkpoint.store(key.to_string(), value)?;
         }
         Ok(())
+    }
+
+    /// Creates the bootstrap validator's vote account, as `solana-test-validator`'s genesis does,
+    /// unless an account already exists at its address.
+    fn create_bootstrap_vote_account(&mut self) -> SurfpoolResult<()> {
+        if self.get_account(&SURFPOOL_VOTE_PUBKEY)?.is_some() {
+            return Ok(());
+        }
+        let vote_init = VoteInit {
+            node_pubkey: SURFPOOL_IDENTITY_PUBKEY,
+            authorized_voter: SURFPOOL_IDENTITY_PUBKEY,
+            authorized_withdrawer: SURFPOOL_IDENTITY_PUBKEY,
+            commission: 100,
+        };
+        let vote_state = VoteStateV4::new_with_defaults(
+            &SURFPOOL_VOTE_PUBKEY,
+            &vote_init,
+            &self.inner.get_sysvar::<Clock>(),
+        );
+        let mut data = vec![0; VoteStateV4::size_of()];
+        VoteStateV4::serialize(&VoteStateVersions::new_v4(vote_state), &mut data)
+            .map_err(|e| SurfpoolError::set_account(SURFPOOL_VOTE_PUBKEY, e))?;
+        let account = Account {
+            lamports: self.inner.minimum_balance_for_rent_exemption(data.len()),
+            data,
+            owner: solana_sdk_ids::vote::id(),
+            executable: false,
+            rent_epoch: 0,
+        };
+        self.set_account_silently(&SURFPOOL_VOTE_PUBKEY, account)
     }
 
     pub fn set_profile_instructions(&mut self, do_profile_instructions: bool) {
@@ -2740,6 +2773,7 @@ impl SurfnetSvm {
         self.restarts_db.clear()?;
         // Rebuild sysvars so getLatestBlockhash / sendTransaction stay aligned after reset.
         self.reconstruct_sysvars();
+        self.create_bootstrap_vote_account()?;
         // Reset checkpoint state to avoid recovering stale chain tips after a reset.
         self.slot_checkpoint.clear()?;
         self.last_checkpoint_slot = self.genesis_slot;
@@ -7711,6 +7745,69 @@ mod tests {
                 .get_account(&spl_token_interface::native_mint::ID)
                 .unwrap()
                 .is_some()
+        );
+    }
+
+    #[test_case(TestType::sqlite(); "with on-disk sqlite db")]
+    #[test_case(TestType::in_memory(); "with in-memory sqlite db")]
+    #[test_case(TestType::no_db(); "with no db")]
+    #[cfg_attr(feature = "postgres", test_case(TestType::postgres(); "with postgres db"))]
+    fn test_bootstrap_vote_account_present_at_genesis_and_after_reset(test_type: TestType) {
+        let (mut svm, _events_rx, _geyser_rx) = test_type.initialize_svm();
+        let assert_vote_account = |svm: &SurfnetSvm| {
+            let account = svm.get_account(&SURFPOOL_VOTE_PUBKEY).unwrap().unwrap();
+            assert_eq!(account.owner, solana_sdk_ids::vote::id());
+            assert_eq!(
+                account.lamports,
+                svm.inner
+                    .minimum_balance_for_rent_exemption(VoteStateV4::size_of())
+            );
+            let vote_state =
+                VoteStateV4::deserialize(&account.data, &SURFPOOL_VOTE_PUBKEY).unwrap();
+            assert_eq!(vote_state.node_pubkey, SURFPOOL_IDENTITY_PUBKEY);
+            assert_eq!(vote_state.authorized_withdrawer, SURFPOOL_IDENTITY_PUBKEY);
+        };
+        assert_vote_account(&svm);
+
+        let epoch_schedule = SurfnetSvm::default_epoch_schedule();
+        svm.reset_network(
+            SurfnetSvm::default_epoch_info(&epoch_schedule),
+            epoch_schedule,
+        )
+        .unwrap();
+        assert_vote_account(&svm);
+    }
+
+    #[test]
+    fn test_bootstrap_vote_account_keeps_persisted_account_across_restarts() {
+        let test_type = TestType::sqlite();
+        let TestType::OnDiskSqlite(database_url) = &test_type else {
+            unreachable!()
+        };
+        let config = SurfnetSvmConfig {
+            surfnet_id: "bootstrap-vote-account".to_string(),
+            ..SurfnetSvmConfig::default()
+        };
+        let persisted = Account {
+            lamports: 42,
+            data: vec![1, 2, 3],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        };
+        {
+            let (mut svm, _events_rx, _geyser_rx) =
+                SurfnetSvm::new_with_db(Some(database_url), config.clone()).unwrap();
+            svm.set_account(&SURFPOOL_VOTE_PUBKEY, persisted.clone())
+                .unwrap();
+            svm.shutdown();
+        }
+
+        let (svm, _events_rx, _geyser_rx) =
+            SurfnetSvm::new_with_db(Some(database_url), config).unwrap();
+        assert_eq!(
+            svm.get_account(&SURFPOOL_VOTE_PUBKEY).unwrap(),
+            Some(persisted)
         );
     }
 

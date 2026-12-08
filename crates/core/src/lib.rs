@@ -36,6 +36,12 @@ use uuid::Uuid;
 pub const SURFPOOL_IDENTITY_PUBKEY: Pubkey =
     Pubkey::from_str_const("SUrFPooLSUrFPooLSUrFPooLSUrFPooLSUrFPooLSUr");
 
+pub const SURFPOOL_VOTE_PUBKEY: Pubkey =
+    Pubkey::from_str_const("SUrFVoTeSUrFVoTeSUrFVoTeSUrFVoTeSUrFVoTeSUr");
+
+pub const SURFPOOL_VALIDATOR_STAKE_LAMPORTS: u64 =
+    1_000_000 * surfnet::surfnet_lite_svm::LAMPORTS_PER_SOL;
+
 pub async fn start_local_surfnet(
     surfnet_svm: SurfnetSvm,
     config: SurfpoolConfig,

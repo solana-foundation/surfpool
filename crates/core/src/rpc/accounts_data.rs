@@ -13,6 +13,7 @@ use spl_token_2022_interface::extension::StateWithExtensions;
 
 use super::{RunloopContext, SurfnetRpcContext};
 use crate::{
+    SURFPOOL_VALIDATOR_STAKE_LAMPORTS,
     error::{SurfpoolError, SurfpoolResult},
     rpc::{
         State,
@@ -491,7 +492,7 @@ impl AccountsData for SurfpoolAccountsDataRpc {
         }
         Ok(RpcBlockCommitment {
             commitment: None,
-            total_stake: 0,
+            total_stake: SURFPOOL_VALIDATOR_STAKE_LAMPORTS,
         })
     }
 
@@ -776,7 +777,7 @@ mod tests {
                     .get_block_commitment(Some(setup.context.clone()), slot),
                 Ok(RpcBlockCommitment {
                     commitment: None,
-                    total_stake: 0,
+                    total_stake: SURFPOOL_VALIDATOR_STAKE_LAMPORTS,
                 })
             );
         }

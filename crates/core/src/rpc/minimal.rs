@@ -5,15 +5,19 @@ use solana_client::{
         RpcContextConfig, RpcGetVoteAccountsConfig, RpcLeaderScheduleConfig,
         RpcLeaderScheduleConfigWrapper,
     },
-    rpc_response::{RpcIdentity, RpcLeaderSchedule, RpcSnapshotSlotInfo, RpcVoteAccountStatus},
+    rpc_response::{
+        RpcIdentity, RpcLeaderSchedule, RpcSnapshotSlotInfo, RpcVoteAccountInfo,
+        RpcVoteAccountStatus,
+    },
 };
 use solana_clock::Slot;
 use solana_epoch_info::EpochInfo;
 use solana_rpc_client_api::response::Response as RpcResponse;
+use solana_vote_interface::state::VoteStateV4;
 
 use super::{RunloopContext, SurfnetRpcContext};
 use crate::{
-    SURFPOOL_IDENTITY_PUBKEY,
+    SURFPOOL_IDENTITY_PUBKEY, SURFPOOL_VALIDATOR_STAKE_LAMPORTS, SURFPOOL_VOTE_PUBKEY,
     rpc::{State, utils::verify_pubkey},
     surfnet::{GetAccountResult, locker::SvmAccessContext},
 };
@@ -724,22 +728,55 @@ impl Minimal for SurfpoolMinimalRpc {
 
     fn get_vote_accounts(
         &self,
-        _meta: Self::Metadata,
+        meta: Self::Metadata,
         config: Option<RpcGetVoteAccountsConfig>,
     ) -> Result<RpcVoteAccountStatus> {
-        // validate inputs if provided
-        if let Some(config) = config {
-            // validate vote_pubkey if provided
-            if let Some(vote_pubkey_str) = config.vote_pubkey {
-                verify_pubkey(&vote_pubkey_str)?;
-            }
-        }
+        let config = config.unwrap_or_default();
+        let vote_pubkey = config
+            .vote_pubkey
+            .as_deref()
+            .map(verify_pubkey)
+            .transpose()?;
 
-        // Return empty vote accounts
-        Ok(RpcVoteAccountStatus {
+        let mut status = RpcVoteAccountStatus {
             current: vec![],
             delinquent: vec![],
-        })
+        };
+        if vote_pubkey.is_some_and(|pubkey| pubkey != SURFPOOL_VOTE_PUBKEY) {
+            return Ok(status);
+        }
+
+        let svm_locker = meta.get_svm_locker()?;
+        let (account, slot) = svm_locker.with_svm_reader(|svm| {
+            Ok::<_, jsonrpc_core::Error>((
+                svm.get_account(&SURFPOOL_VOTE_PUBKEY)?,
+                svm.read_slot(config.commitment, None)?.slot(),
+            ))
+        })?;
+        let Some(vote_state) = account
+            .filter(|account| account.owner == solana_sdk_ids::vote::id())
+            .and_then(|account| {
+                VoteStateV4::deserialize(&account.data, &SURFPOOL_VOTE_PUBKEY).ok()
+            })
+        else {
+            return Ok(status);
+        };
+
+        status.current.push(RpcVoteAccountInfo {
+            vote_pubkey: SURFPOOL_VOTE_PUBKEY.to_string(),
+            node_pubkey: vote_state.node_pubkey.to_string(),
+            activated_stake: SURFPOOL_VALIDATOR_STAKE_LAMPORTS,
+            commission: vote_state
+                .inflation_rewards_commission_bps
+                .div_ceil(100)
+                .min(u8::MAX as u16) as u8,
+            inflation_rewards_commission_bps: Some(vote_state.inflation_rewards_commission_bps),
+            epoch_vote_account: true,
+            epoch_credits: vec![],
+            last_vote: slot,
+            root_slot: 0,
+        });
+        Ok(status)
     }
 
     fn get_leader_schedule(
@@ -1184,29 +1221,71 @@ mod tests {
     }
 
     #[test]
-    fn test_get_vote_accounts_valid_config_returns_empty() {
+    fn test_get_vote_accounts_returns_bootstrap_validator() {
         let setup = TestSetup::new(SurfpoolMinimalRpc);
+        let slot = setup
+            .context
+            .svm_locker
+            .read_slot(None, None)
+            .unwrap()
+            .slot();
 
-        // test with valid configuration including all optional parameters
-        let config = RpcGetVoteAccountsConfig {
-            vote_pubkey: Some("11111111111111111111111111111112".to_string()),
+        let vote_accounts = setup
+            .rpc
+            .get_vote_accounts(Some(setup.context.clone()), None)
+            .unwrap();
+
+        assert_eq!(
+            vote_accounts,
+            RpcVoteAccountStatus {
+                current: vec![RpcVoteAccountInfo {
+                    vote_pubkey: SURFPOOL_VOTE_PUBKEY.to_string(),
+                    node_pubkey: SURFPOOL_IDENTITY_PUBKEY.to_string(),
+                    activated_stake: SURFPOOL_VALIDATOR_STAKE_LAMPORTS,
+                    commission: 100,
+                    inflation_rewards_commission_bps: Some(10_000),
+                    epoch_vote_account: true,
+                    epoch_credits: vec![],
+                    last_vote: slot,
+                    root_slot: 0,
+                }],
+                delinquent: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn test_get_vote_accounts_filters_by_vote_pubkey() {
+        let setup = TestSetup::new(SurfpoolMinimalRpc);
+        let config = |vote_pubkey: Pubkey| RpcGetVoteAccountsConfig {
+            vote_pubkey: Some(vote_pubkey.to_string()),
             commitment: Some(CommitmentConfig::processed()),
             keep_unstaked_delinquents: Some(true),
             delinquent_slot_distance: Some(100),
         };
 
-        let result = setup
+        let matching = setup
             .rpc
-            .get_vote_accounts(Some(setup.context.clone()), Some(config));
+            .get_vote_accounts(
+                Some(setup.context.clone()),
+                Some(config(SURFPOOL_VOTE_PUBKEY)),
+            )
+            .unwrap();
+        assert_eq!(matching.current.len(), 1);
+        assert_eq!(
+            matching.current[0].vote_pubkey,
+            SURFPOOL_VOTE_PUBKEY.to_string()
+        );
 
-        // should succeed with valid inputs
-        assert!(result.is_ok());
-
-        let vote_accounts = result.unwrap();
-
-        // should return empty current and delinquent arrays
-        assert_eq!(vote_accounts.current.len(), 0);
-        assert_eq!(vote_accounts.delinquent.len(), 0);
+        let other = setup
+            .rpc
+            .get_vote_accounts(
+                Some(setup.context.clone()),
+                Some(config(Pubkey::new_unique())),
+            )
+            .unwrap();
+        assert!(other.current.is_empty());
+        assert!(other.delinquent.is_empty());
     }
 
     #[test]
