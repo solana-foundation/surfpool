@@ -637,7 +637,7 @@ pub trait Rpc {
     ) -> Result<bool>;
 
     #[pubsub(subscription = "rootNotification", subscribe, name = "rootSubscribe")]
-    fn root_subscribe(&self, meta: Self::Metadata, subscriber: Subscriber<RpcResponse<()>>);
+    fn root_subscribe(&self, meta: Self::Metadata, subscriber: Subscriber<Slot>);
 
     #[pubsub(
         subscription = "rootNotification",
@@ -1148,6 +1148,7 @@ pub struct SurfpoolWsRpc {
         Arc<RwLock<HashMap<SubscriptionId, Sink<RpcResponse<RpcKeyedAccount>>>>>,
     pub slot_subscription_map: Arc<RwLock<HashMap<SubscriptionId, Sink<SlotInfo>>>>,
     pub slots_updates_subscription_map: Arc<RwLock<HashMap<SubscriptionId, Sink<Arc<SlotUpdate>>>>>,
+    pub root_subscription_map: Arc<RwLock<HashMap<SubscriptionId, Sink<Slot>>>>,
     pub logs_subscription_map:
         Arc<RwLock<HashMap<SubscriptionId, Sink<RpcResponse<RpcLogsResponse>>>>>,
     pub block_subscription_map:
@@ -1797,17 +1798,89 @@ impl Rpc for SurfpoolWsRpc {
         Ok(true)
     }
 
-    fn root_subscribe(&self, meta: Self::Metadata, _subscriber: Subscriber<RpcResponse<()>>) {
-        let _ = meta
-            .as_ref()
-            .map(|m| m.log_warn("Websocket method 'root_subscribe' is uninmplemented"));
+    fn root_subscribe(&self, meta: Self::Metadata, subscriber: Subscriber<Slot>) {
+        let id = self.uid.fetch_add(1, atomic::Ordering::SeqCst);
+        let sub_id = SubscriptionId::Number(id as u64);
+        let sink = match subscriber.assign_id(sub_id.clone()) {
+            Ok(sink) => sink,
+            Err(e) => {
+                log::error!("Failed to assign subscription ID: {:?}", e);
+                return;
+            }
+        };
+
+        let root_active = Arc::clone(&self.root_subscription_map);
+        let svm_locker = match meta.get_svm_locker() {
+            Ok(locker) => locker,
+            Err(e) => {
+                log::error!("Failed to get SVM locker for root subscription: {e}");
+                if let Err(e) = sink.notify(Err(e.into())) {
+                    log::error!(
+                        "Failed to send error notification to client for SVM locker failure: {e}"
+                    );
+                }
+                return;
+            }
+        };
+
+        self.tokio_handle.spawn(async move {
+            if let Ok(mut guard) = root_active.write() {
+                guard.insert(sub_id.clone(), sink);
+            } else {
+                log::error!("Failed to acquire write lock on root_subscription_map");
+                return;
+            }
+
+            let rx = svm_locker.subscribe_for_slots_updates();
+            let wake = svm_locker.subscription_wake();
+
+            loop {
+                if let Ok(guard) = root_active.read() {
+                    if guard.get(&sub_id).is_none() {
+                        break;
+                    }
+                } else {
+                    log::error!("Failed to acquire read lock on root_subscription_map");
+                    break;
+                }
+
+                let Ok(slot_update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await else {
+                    continue;
+                };
+                let SlotUpdate::Root { slot, .. } = *slot_update else {
+                    continue;
+                };
+
+                let Ok(guard) = root_active.read() else {
+                    log::error!("Failed to acquire read lock on root_subscription_map");
+                    break;
+                };
+                let Some(sink) = guard.get(&sub_id) else {
+                    break;
+                };
+                if let Err(e) = sink.notify(Ok(slot)) {
+                    log::error!("Failed to notify client about root event: {e}");
+                    break;
+                }
+            }
+        });
     }
 
     fn root_unsubscribe(
         &self,
         _meta: Option<Self::Metadata>,
-        _subscription: SubscriptionId,
+        subscription: SubscriptionId,
     ) -> Result<bool> {
+        if let Ok(mut guard) = self.root_subscription_map.write() {
+            guard.remove(&subscription);
+        } else {
+            log::error!("Failed to acquire write lock on root_subscription_map");
+            return Err(Error {
+                code: ErrorCode::InternalError,
+                message: "Internal error.".into(),
+                data: None,
+            });
+        };
         Ok(true)
     }
 
@@ -2341,6 +2414,7 @@ mod tests {
             account_subscription_map: Default::default(),
             program_subscription_map: Default::default(),
             slot_subscription_map: Default::default(),
+            root_subscription_map: Default::default(),
             slots_updates_subscription_map: Default::default(),
             logs_subscription_map: Default::default(),
             block_subscription_map: Default::default(),
@@ -2400,6 +2474,7 @@ mod tests {
             account_subscription_map: Default::default(),
             program_subscription_map: Default::default(),
             slot_subscription_map: Default::default(),
+            root_subscription_map: Default::default(),
             slots_updates_subscription_map: Default::default(),
             logs_subscription_map: Default::default(),
             block_subscription_map: Default::default(),
@@ -2466,6 +2541,7 @@ mod tests {
             account_subscription_map: Default::default(),
             program_subscription_map: Default::default(),
             slot_subscription_map: Default::default(),
+            root_subscription_map: Default::default(),
             slots_updates_subscription_map: Default::default(),
             logs_subscription_map: Default::default(),
             block_subscription_map: Default::default(),
