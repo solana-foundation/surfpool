@@ -1,12 +1,15 @@
 use std::{
     collections::BTreeMap,
     net::TcpListener,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    str::FromStr,
     thread::sleep,
     time::{Duration, Instant},
 };
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use crossbeam_channel::{Receiver, Sender};
+use solana_account_decoder_client_types::UiAccount;
 use solana_commitment_config::CommitmentConfig;
 use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
@@ -56,12 +59,23 @@ pub struct SurfnetBuilder {
     snapshots: Vec<SnapshotSource>,
     instruction_profiling: bool,
     max_profiles: usize,
+    rpc_port: u16,
+    ws_port: u16,
 }
 
 /// Accounts to preload at startup, in the order they were added to the builder.
 enum SnapshotSource {
     Accounts(BTreeMap<String, Option<AccountSnapshot>>),
     File(PathBuf),
+    AccountDir(PathBuf),
+}
+
+/// One account file in the format written by `solana account --output json`
+/// and loaded by `solana-test-validator --account-dir`.
+#[derive(serde::Deserialize)]
+struct KeyedAccountFile {
+    pubkey: String,
+    account: UiAccount,
 }
 
 impl Default for SurfnetBuilder {
@@ -80,6 +94,8 @@ impl Default for SurfnetBuilder {
             snapshots: vec![],
             instruction_profiling: true,
             max_profiles: DEFAULT_PROFILING_MAP_CAPACITY,
+            rpc_port: 0,
+            ws_port: 0,
         }
     }
 }
@@ -211,8 +227,9 @@ impl SurfnetBuilder {
     ///
     /// Keys are base58 pubkeys. A `None` value fetches the account from the
     /// remote RPC, so it is skipped when running offline. Can be called
-    /// multiple times, together with [`Self::snapshot_file`]: when two
-    /// snapshots hold the same pubkey, the one added last wins. A snapshot
+    /// multiple times, together with [`Self::snapshot_file`] and
+    /// [`Self::account_dir`]: when two snapshots hold the same pubkey, the
+    /// one added last wins. A snapshot
     /// also wins over startup airdrops: restoring the payer, or one of
     /// [`Self::airdrop_addresses`], keeps the restored balance.
     pub fn snapshot(mut self, accounts: BTreeMap<String, Option<AccountSnapshot>>) -> Self {
@@ -228,6 +245,36 @@ impl SurfnetBuilder {
     /// [`Self::snapshot`] for how multiple snapshots are merged.
     pub fn snapshot_file(mut self, path: impl Into<PathBuf>) -> Self {
         self.snapshots.push(SnapshotSource::File(path.into()));
+        self
+    }
+
+    /// Preload every `*.json` account file in a directory, in the format
+    /// written by `solana account --output json`. Mirrors
+    /// `solana-test-validator --account-dir`, so a surfnet can start from the
+    /// same fixtures as a test validator.
+    ///
+    /// The directory is read when [`Self::start`] runs, which returns
+    /// [`SurfnetError::Startup`] if it or one of its account files can't be
+    /// read or parsed. It merges with [`Self::snapshot`] and
+    /// [`Self::snapshot_file`] in the order they were added.
+    pub fn account_dir(mut self, path: impl Into<PathBuf>) -> Self {
+        self.snapshots.push(SnapshotSource::AccountDir(path.into()));
+        self
+    }
+
+    /// Port for the HTTP RPC server. Default: `0`, a free port picked at
+    /// startup. A fixed port lets clients that expect a validator on
+    /// `8899` connect without configuration; [`Self::start`] returns
+    /// [`SurfnetError::Aborted`] if it is already in use.
+    pub fn rpc_port(mut self, port: u16) -> Self {
+        self.rpc_port = port;
+        self
+    }
+
+    /// Port for the WebSocket RPC server. Default: `0`, a free port picked
+    /// at startup. See [`Self::rpc_port`].
+    pub fn ws_port(mut self, port: u16) -> Self {
+        self.ws_port = port;
         self
     }
 
@@ -247,6 +294,8 @@ impl SurfnetBuilder {
             snapshots,
             instruction_profiling,
             max_profiles,
+            rpc_port,
+            ws_port,
         } = self;
         if let Some(lock) = &cheatcode_lock {
             lock.validate()
@@ -255,8 +304,8 @@ impl SurfnetBuilder {
         let payer = payer.unwrap_or_else(Keypair::new);
         let snapshot = merge_snapshots(snapshots)?;
 
-        let bind_port = get_free_port()?;
-        let ws_port = get_free_port()?;
+        let bind_port = port_or_free(rpc_port)?;
+        let ws_port = port_or_free(ws_port)?;
         let bind_host = "127.0.0.1".to_string();
 
         let mut startup_airdrop_addresses = vec![payer.pubkey()];
@@ -316,6 +365,7 @@ impl SurfnetBuilder {
         let svm_locker = SurfnetSvmLocker::new(surfnet_svm);
         let svm_locker_clone = svm_locker.clone();
         let simnet_commands_tx_clone = simnet_commands_tx.clone();
+        let simnet_events_tx = svm_locker.simnet_events_tx();
 
         let _handle = std::thread::Builder::new()
             .name("surfnet-sdk".into())
@@ -329,6 +379,9 @@ impl SurfnetBuilder {
                 );
                 if let Err(e) = hiro_system_kit::nestable_block_on(future) {
                     log::error!("Surfnet exited with error: {e}");
+                    // Unblocks wait_for_ready when the runloop fails before
+                    // CoreStarted, such as on a port already in use.
+                    simnet_events_tx.aborted(e.to_string());
                 }
             })
             .map_err(|e| SurfnetError::Runtime(e.to_string()))?;
@@ -354,7 +407,7 @@ impl SurfnetBuilder {
     }
 }
 
-/// A running Surfpool instance with RPC/WS endpoints on dynamic ports.
+/// A running Surfpool instance with RPC/WS endpoints, on dynamic ports by default.
 ///
 /// Provides:
 /// - Pre-funded payer keypair
@@ -516,10 +569,62 @@ fn merge_snapshots(
                     ))
                 })?
             }
+            SnapshotSource::AccountDir(dir) => read_account_dir(&dir)?,
         };
         merged.extend(accounts);
     }
     Ok(merged)
+}
+
+fn read_account_dir(dir: &Path) -> SurfnetResult<BTreeMap<String, Option<AccountSnapshot>>> {
+    let entries = std::fs::read_dir(dir).map_err(|e| {
+        SurfnetError::Startup(format!(
+            "failed to read account dir '{}': {e}",
+            dir.display()
+        ))
+    })?;
+    let mut paths = entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| {
+            SurfnetError::Startup(format!(
+                "failed to read account dir '{}': {e}",
+                dir.display()
+            ))
+        })?;
+    paths.retain(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "json"));
+    paths.sort();
+
+    let mut accounts = BTreeMap::new();
+    for path in paths {
+        let startup_error =
+            |e: String| SurfnetError::Startup(format!("account file '{}': {e}", path.display()));
+        let contents = std::fs::read_to_string(&path).map_err(|e| startup_error(e.to_string()))?;
+        let KeyedAccountFile { pubkey, account } =
+            serde_json::from_str(&contents).map_err(|e| startup_error(e.to_string()))?;
+        Pubkey::from_str(&pubkey).map_err(|e| startup_error(format!("invalid pubkey: {e}")))?;
+        Pubkey::from_str(&account.owner)
+            .map_err(|e| startup_error(format!("invalid owner: {e}")))?;
+        let data = account.data.decode().ok_or_else(|| {
+            startup_error("account data must be base58, base64 or base64+zstd encoded".into())
+        })?;
+        accounts.insert(
+            pubkey,
+            Some(AccountSnapshot::new(
+                account.lamports,
+                account.owner,
+                account.executable,
+                account.rent_epoch,
+                BASE64_STANDARD.encode(data),
+                None,
+            )),
+        );
+    }
+    Ok(accounts)
+}
+
+fn port_or_free(port: u16) -> SurfnetResult<u16> {
+    if port == 0 { get_free_port() } else { Ok(port) }
 }
 
 fn get_free_port() -> SurfnetResult<u16> {
