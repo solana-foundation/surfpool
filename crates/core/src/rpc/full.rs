@@ -57,7 +57,7 @@ use crate::{
     SURFPOOL_IDENTITY_PUBKEY,
     error::{SurfpoolError, SurfpoolResult},
     rpc::utils::{adjust_default_transaction_config, get_default_transaction_config},
-    surfnet::{GetTransactionResult, svm::SurfnetSvm},
+    surfnet::{GetTransactionResult, surfnet_lite_svm::LAMPORTS_PER_SOL, svm::SurfnetSvm},
     types::{SurfnetTransactionStatus, surfpool_tx_metadata_to_litesvm_tx_metadata},
 };
 
@@ -2597,7 +2597,7 @@ impl Full for SurfpoolFullRpc {
         let read = meta
             .get_svm_locker()?
             .read_slot(Some(commitment_config), config.min_context_slot)?;
-        Ok(read.respond(0))
+        Ok(read.respond(LAMPORTS_PER_SOL))
     }
 
     fn get_recent_prioritization_fees(
@@ -7054,7 +7054,7 @@ mod tests {
 
         assert_eq!(result, expected_slot);
         assert_eq!(stake_min_delegation.context.slot, expected_slot);
-        assert_eq!(stake_min_delegation.value, 0); // minimum delegation
+        assert_eq!(stake_min_delegation.value, LAMPORTS_PER_SOL); // minimum delegation
     }
 
     #[test]
@@ -7124,7 +7124,7 @@ mod tests {
 
         assert_eq!(result, expected_slot);
         assert_eq!(stake_min_delegation.context.slot, expected_slot);
-        assert_eq!(stake_min_delegation.value, 0); // minimum delegation
+        assert_eq!(stake_min_delegation.value, LAMPORTS_PER_SOL); // minimum delegation
     }
 
     #[test]
@@ -7151,7 +7151,7 @@ mod tests {
         });
 
         assert_eq!(result.context.slot, expected_slot);
-        assert_eq!(result.value, 0);
+        assert_eq!(result.value, LAMPORTS_PER_SOL);
     }
 
     #[tokio::test(flavor = "multi_thread")]
