@@ -36,12 +36,7 @@ impl From<SurfpoolError> for Error {
 
 impl From<EncodeError> for SurfpoolError {
     fn from(e: EncodeError) -> Self {
-        let mut error = Error::internal_error();
-        error.data = Some(json!(format!(
-            "Transaction encoding error: {}",
-            e.to_string()
-        )));
-        Self(error)
+        Self(RpcCustomError::from(e).into())
     }
 }
 

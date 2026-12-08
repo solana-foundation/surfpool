@@ -298,9 +298,6 @@ pub fn adjust_default_transaction_config(config: &mut RpcTransactionConfig) {
     if config.encoding.is_none() {
         config.encoding = Some(UiTransactionEncoding::Json);
     }
-    if config.max_supported_transaction_version.is_none() {
-        config.max_supported_transaction_version = Some(MAX_SUPPORTED_TRANSACTION_VERSION);
-    }
     if config.commitment.is_none() {
         config.commitment = Some(CommitmentConfig::default());
     }
@@ -459,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn transaction_config_defaults_support_v1() {
+    fn transaction_config_defaults() {
         assert_eq!(
             get_default_transaction_config().max_supported_transaction_version,
             Some(MAX_SUPPORTED_TRANSACTION_VERSION)
@@ -467,9 +464,6 @@ mod tests {
 
         let mut config = RpcTransactionConfig::default();
         adjust_default_transaction_config(&mut config);
-        assert_eq!(
-            config.max_supported_transaction_version,
-            Some(MAX_SUPPORTED_TRANSACTION_VERSION)
-        );
+        assert_eq!(config.max_supported_transaction_version, None);
     }
 }
