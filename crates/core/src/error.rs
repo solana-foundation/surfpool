@@ -174,12 +174,8 @@ impl SurfpoolError {
         Self(error)
     }
 
-    pub fn datasource_rpc_error(code: i64, message: String) -> Self {
-        Self(Error {
-            code: jsonrpc_core::ErrorCode::ServerError(code),
-            message,
-            data: None,
-        })
+    pub fn unsupported_transaction_version(version: u8) -> Self {
+        Self(RpcCustomError::UnsupportedTransactionVersion(version).into())
     }
 
     pub fn get_token_accounts<T>(owner: Pubkey, filter: &TokenAccountsFilter, e: T) -> Self
