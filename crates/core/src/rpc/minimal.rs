@@ -769,8 +769,17 @@ impl Minimal for SurfpoolMinimalRpc {
             return Ok(None);
         }
 
-        // return empty leader schedule if epoch found and everything is valid
-        Ok(Some(std::collections::HashMap::new()))
+        if config
+            .identity
+            .is_some_and(|identity| identity != SURFPOOL_IDENTITY_PUBKEY.to_string())
+        {
+            return Ok(Some(std::collections::HashMap::new()));
+        }
+
+        Ok(Some(std::collections::HashMap::from([(
+            SURFPOOL_IDENTITY_PUBKEY.to_string(),
+            (0..epoch_info.slots_in_epoch as usize).collect(),
+        )])))
     }
 }
 
@@ -1030,7 +1039,13 @@ mod tests {
             .unwrap();
 
         assert!(result.is_some());
-        assert!(result.unwrap().is_empty()); // Should return empty HashMap
+        assert_eq!(
+            result
+                .unwrap()
+                .get(&SURFPOOL_IDENTITY_PUBKEY.to_string())
+                .map(Vec::len),
+            Some(432000)
+        );
 
         // test 2: No slot provided (should use current slot), no identity
         let result = setup
@@ -1039,9 +1054,15 @@ mod tests {
             .unwrap();
 
         assert!(result.is_some());
-        assert!(result.unwrap().is_empty());
+        assert_eq!(
+            result
+                .unwrap()
+                .get(&SURFPOOL_IDENTITY_PUBKEY.to_string())
+                .map(Vec::len),
+            Some(432000)
+        );
 
-        // test 3: Valid slot with valid identity
+        // test 3: Valid slot with an identity outside the schedule
         let valid_pubkey = Pubkey::new_unique();
         let result = setup
             .rpc
@@ -1072,7 +1093,13 @@ mod tests {
             .unwrap();
 
         assert!(result.is_some());
-        assert!(result.unwrap().is_empty());
+        assert_eq!(
+            result
+                .unwrap()
+                .get(&SURFPOOL_IDENTITY_PUBKEY.to_string())
+                .map(Vec::len),
+            Some(432000)
+        );
 
         // test 5: Boundary cases - last slot in epoch
         let last_slot_in_epoch = first_slot_in_epoch + 432000 - 1;
@@ -1088,7 +1115,13 @@ mod tests {
             .unwrap();
 
         assert!(result.is_some());
-        assert!(result.unwrap().is_empty());
+        assert_eq!(
+            result
+                .unwrap()
+                .get(&SURFPOOL_IDENTITY_PUBKEY.to_string())
+                .map(Vec::len),
+            Some(432000)
+        );
     }
 
     #[test]
