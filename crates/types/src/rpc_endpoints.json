@@ -968,6 +968,12 @@
           "returns": "The minimum ledger slot."
         },
         {
+          "method": "getAgGenesisCert",
+          "description": "Returns the Alpenglow genesis certificate, which a surfnet never has.",
+          "params": [],
+          "returns": "null"
+        },
+        {
           "method": "getFirstAvailableBlock",
           "description": "Returns the first available block.",
           "params": [],

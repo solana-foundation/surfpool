@@ -776,6 +776,29 @@ pub trait Full {
     #[rpc(meta, name = "minimumLedgerSlot")]
     fn minimum_ledger_slot(&self, meta: Self::Metadata) -> BoxFuture<Result<Slot>>;
 
+    /// Returns the Alpenglow genesis certificate, which a surfnet never has.
+    ///
+    /// ## Example Request
+    /// ```json
+    /// {
+    ///   "jsonrpc": "2.0",
+    ///   "id": 1,
+    ///   "method": "getAgGenesisCert",
+    ///   "params": []
+    /// }
+    /// ```
+    ///
+    /// ## Example Response
+    /// ```json
+    /// {
+    ///   "jsonrpc": "2.0",
+    ///   "id": 1,
+    ///   "result": null
+    /// }
+    /// ```
+    #[rpc(meta, name = "getAgGenesisCert")]
+    fn get_ag_genesis_cert(&self, meta: Self::Metadata) -> Result<Option<serde_json::Value>>;
+
     /// Retrieves the details of a block in the blockchain.
     ///
     /// This RPC method fetches a block's details, including its transactions and associated metadata,
@@ -2119,6 +2142,10 @@ impl Full for SurfpoolFullRpc {
 
             Ok(read.respond(value))
         })
+    }
+
+    fn get_ag_genesis_cert(&self, _meta: Self::Metadata) -> Result<Option<serde_json::Value>> {
+        Ok(None)
     }
 
     fn minimum_ledger_slot(&self, meta: Self::Metadata) -> BoxFuture<Result<Slot>> {
