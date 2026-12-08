@@ -1260,16 +1260,18 @@ impl Rpc for SurfpoolWsRpc {
 
         let id = self.uid.fetch_add(1, atomic::Ordering::SeqCst);
         let sub_id = SubscriptionId::Number(id as u64);
-        let sink = match subscriber.assign_id(sub_id.clone()) {
-            Ok(sink) => sink,
-            Err(e) => {
-                log::error!("Failed to assign subscription ID: {:?}", e);
-                return;
-            }
-        };
         let active = Arc::clone(&self.signature_subscription_map);
         let meta = meta.clone();
         self.tokio_handle.spawn(async move {
+            // Wait until the subscription id reaches the client, so a notification for an
+            // already-landed transaction can't arrive before the client knows the id.
+            let sink = match subscriber.assign_id_async(sub_id.clone()).await {
+                Ok(sink) => sink,
+                Err(e) => {
+                    log::error!("Failed to assign subscription ID: {:?}", e);
+                    return;
+                }
+            };
             if let Ok(mut guard) = active.write() {
                 guard.insert(sub_id.clone(), sink);
             } else {
