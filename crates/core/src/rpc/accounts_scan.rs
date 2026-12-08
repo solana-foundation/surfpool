@@ -7,18 +7,46 @@ use solana_client::{
         RpcAccountInfoConfig, RpcLargestAccountsConfig, RpcProgramAccountsConfig, RpcSupplyConfig,
         RpcTokenAccountsFilter,
     },
+    rpc_request::TokenAccountsFilter,
     rpc_response::{
         OptionalContext, RpcAccountBalance, RpcKeyedAccount, RpcSupply, RpcTokenAccountBalance,
     },
 };
 use solana_commitment_config::CommitmentConfig;
+use solana_pubkey::Pubkey;
 use solana_rpc_client_api::response::Response as RpcResponse;
 
 use super::{
     RunloopContext, State, SurfnetRpcContext,
     utils::{optimize_filters, verify_filters, verify_pubkey, verify_token_account_filter},
 };
-use crate::surfnet::locker::SvmAccessContext;
+use crate::{
+    error::SurfpoolError,
+    surfnet::{
+        locker::{SurfnetSvmLocker, SvmAccessContext, is_supported_token_program},
+        remote::SurfnetRemoteClient,
+    },
+};
+
+async fn verify_token_mint(
+    svm_locker: &SurfnetSvmLocker,
+    remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
+    mint: &Pubkey,
+) -> Result<()> {
+    if *mint == spl_token_interface::native_mint::ID {
+        return Ok(());
+    }
+    let account = svm_locker
+        .get_account(remote_ctx, mint, None)
+        .await?
+        .inner
+        .map_account()
+        .map_err(|_| SurfpoolError::invalid_params("Invalid param: could not find mint"))?;
+    if !is_supported_token_program(&account.owner) {
+        return Err(SurfpoolError::invalid_params("Invalid param: not a Token mint").into());
+    }
+    Ok(())
+}
 
 #[rpc]
 pub trait AccountsScan {
@@ -595,6 +623,7 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
         Box::pin(async move {
             // The locker reads the value under its own guard after any fetch, so take the slot first.
             let read = svm_locker.read_slot(commitment, None)?;
+            verify_token_mint(&svm_locker, &remote_ctx, &mint).await?;
             let SvmAccessContext {
                 inner: largest_accounts,
                 ..
@@ -622,7 +651,7 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
         let SurfnetRpcContext {
             svm_locker,
             remote_ctx,
-        } = match meta.get_rpc_context(()) {
+        } = match meta.get_rpc_context(config.commitment.unwrap_or_default()) {
             Ok(res) => res,
             Err(e) => return e.into(),
         };
@@ -631,6 +660,19 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
             // The locker reads the value under its own guard after any fetch, so take the slot first.
             let read = svm_locker.read_slot(config.commitment, config.min_context_slot)?;
             let filter = verify_token_account_filter(token_account_filter)?;
+            match &filter {
+                TokenAccountsFilter::Mint(mint) => {
+                    verify_token_mint(&svm_locker, &remote_ctx, mint).await?
+                }
+                TokenAccountsFilter::ProgramId(program_id) => {
+                    if !is_supported_token_program(program_id) {
+                        return Err(SurfpoolError::invalid_params(
+                            "Invalid param: unrecognized Token program id",
+                        )
+                        .into());
+                    }
+                }
+            }
             let SvmAccessContext {
                 inner: token_accounts,
                 ..
@@ -1623,11 +1665,12 @@ mod tests {
         let nonexistent_result = setup
             .rpc
             .get_token_largest_accounts(Some(setup.context), nonexistent_mint_pk.to_string(), None)
-            .await
-            .unwrap();
+            .await;
 
-        // Should return empty array (no token accounts for nonexistent mint)
-        assert_eq!(nonexistent_result.value.len(), 0);
+        assert_eq!(
+            nonexistent_result.unwrap_err().message,
+            "Invalid param: could not find mint"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
