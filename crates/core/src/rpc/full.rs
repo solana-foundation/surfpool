@@ -2397,11 +2397,18 @@ impl Full for SurfpoolFullRpc {
         Box::pin(async move {
             let signature = Signature::from_str(&signature_str)
                 .map_err(|e| SurfpoolError::invalid_signature(&signature_str, e.to_string()))?;
+            let commitment = config.commitment.unwrap_or_default();
+            if !commitment.is_at_least_confirmed() {
+                return Err(Error::invalid_params(
+                    "Method does not support commitment below `confirmed`",
+                ));
+            }
 
             let SurfnetRpcContext {
                 svm_locker,
                 remote_ctx,
             } = meta.get_rpc_context(())?;
+            let read_slot = svm_locker.read_slot(Some(commitment), None)?.slot();
 
             // TODO: implement new interfaces in LiteSVM to get all the relevant info
             // needed to return the actual tx, not just some metadata
@@ -2409,8 +2416,10 @@ impl Full for SurfpoolFullRpc {
                 .get_transaction(&remote_ctx.map(|(r, _)| r), &signature, config)
                 .await?
             {
-                GetTransactionResult::None(_) => Ok(None),
-                GetTransactionResult::FoundTransaction(_, meta, _) => Ok(Some(meta)),
+                GetTransactionResult::FoundTransaction(_, meta, _) if meta.slot <= read_slot => {
+                    Ok(Some(meta))
+                }
+                _ => Ok(None),
             }
         })
     }
