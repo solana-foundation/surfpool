@@ -267,6 +267,13 @@ impl SurfnetBuilder {
             lock.validate()
                 .map_err(|e| SurfnetError::Startup(format!("cannot lock cheatcodes: {e}")))?;
         }
+        let rpc_secret = RpcConfig {
+            secret_path: secret_path.clone(),
+            ..Default::default()
+        };
+        rpc_secret
+            .validate_secret_path()
+            .map_err(SurfnetError::Startup)?;
         let payer = payer.unwrap_or_else(Keypair::new);
         let snapshot = merge_snapshots(snapshots)?;
 
@@ -307,15 +314,13 @@ impl SurfnetBuilder {
                 bind_port,
                 ws_port,
                 cheatcode_lock,
-                secret_path: secret_path.clone(),
+                secret_path,
                 ..Default::default()
             },
             ..Default::default()
         };
 
-        let path = secret_path
-            .map(|secret| format!("/{secret}"))
-            .unwrap_or_default();
+        let path = rpc_secret.secret_path_prefix();
         let rpc_url = format!("http://{bind_host}:{bind_port}{path}");
         let ws_url = format!("ws://{bind_host}:{ws_port}{path}");
 

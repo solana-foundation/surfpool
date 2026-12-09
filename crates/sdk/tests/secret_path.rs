@@ -105,3 +105,53 @@ async fn without_a_secret_every_path_is_served() {
         .unwrap();
     assert_eq!(status, 200);
 }
+
+/// A secret a client could cut, split or re-encode is refused before the
+/// surfnet starts, instead of leaving a surfnet nothing can reach.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_clients_would_mangle_is_refused() {
+    let longest = "a".repeat(surfpool_types::SECRET_PATH_LENGTH_MAX);
+    let too_long = "a".repeat(surfpool_types::SECRET_PATH_LENGTH_MAX + 1);
+    for secret in [
+        "",
+        "token#suffix",
+        "a?b",
+        "a/b",
+        "a%20b",
+        "a b",
+        too_long.as_str(),
+    ] {
+        let refused = Surfnet::builder().secret_path(secret).start().await;
+        assert!(refused.is_err(), "{secret:?} is refused");
+    }
+    let surfnet = Surfnet::builder()
+        .secret_path(format!("A-z0.9_~{}", &longest[9..]))
+        .start()
+        .await
+        .expect("every unreserved character, at the longest length, is served");
+    surfnet
+        .rpc_client()
+        .get_slot()
+        .expect("the SDK's client reaches it");
+}
+
+/// TPU QUIC has no path to check, so a surfnet with a secret runs none and
+/// advertises none: transactions can't arrive around the secret.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_surfnet_runs_no_tpu() {
+    let surfnet = Surfnet::builder()
+        .secret_path(SECRET)
+        .start()
+        .await
+        .expect("surfnet starts");
+    let nodes = surfnet.rpc_client().get_cluster_nodes().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0].tpu_quic, None, "no TPU QUIC is advertised");
+
+    let open = Surfnet::builder().start().await.expect("surfnet starts");
+    let nodes = open.rpc_client().get_cluster_nodes().unwrap();
+    assert!(
+        nodes[0].tpu_quic.is_some(),
+        "without a secret, TPU QUIC stays advertised"
+    );
+}

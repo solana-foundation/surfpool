@@ -210,6 +210,7 @@ pub async fn start_local_surfnet_runloop(
     let Some(simnet) = config.simnets.first() else {
         return Ok(());
     };
+    config.rpc.validate_secret_path()?;
     if let Some(lock) = &config.rpc.cheatcode_lock {
         lock.validate()
             .map_err(|e| format!("cannot lock cheatcodes: {e}"))?;
@@ -300,9 +301,18 @@ pub async fn start_local_surfnet_runloop(
         svm.announce_open_slot();
     });
 
-    let tpu_server = start_tpu_quic_server(&config.rpc, &simnet_commands_tx, &svm_locker)?;
-    // Before the RPC servers start: `getClusterNodes` advertises the port TPU actually bound.
-    config.rpc.tpu_quic_port = tpu_server.local_addr().port();
+    // A secret path keeps the surfnet private to whoever knows it, but TPU
+    // QUIC has no path to check: anything that reached its port could send
+    // transactions around the secret. So a surfnet with a secret has no TPU.
+    let tpu_server = match config.rpc.secret_path {
+        Some(_) => None,
+        None => {
+            let server = start_tpu_quic_server(&config.rpc, &simnet_commands_tx, &svm_locker)?;
+            // Before the RPC servers start: `getClusterNodes` advertises the port TPU actually bound.
+            config.rpc.tpu_quic_port = server.local_addr().port();
+            Some(server)
+        }
+    };
 
     let (_rpc_handle, _ws_handle, shutdown_rpc_servers) = match start_rpc_servers_runloop(
         &config,
@@ -313,13 +323,17 @@ pub async fn start_local_surfnet_runloop(
     ) {
         Ok(started) => started,
         Err(e) => {
-            tpu_server.close();
+            if let Some(server) = tpu_server {
+                server.close();
+            }
             return Err(e.into());
         }
     };
     let shutdown_rpc_servers: Box<dyn FnOnce() + Send> = Box::new(move || {
         shutdown_rpc_servers();
-        tpu_server.close();
+        if let Some(server) = tpu_server {
+            server.close();
+        }
     });
 
     let simnet_config = simnet.clone();
@@ -1352,8 +1366,8 @@ fn start_http_rpc_server_runloop(
     let secret_path = config
         .rpc
         .secret_path
-        .clone()
-        .map(|secret| format!("/{secret}"));
+        .as_ref()
+        .map(|_| config.rpc.secret_path_prefix());
     spawn_rpc_server_thread("HTTP RPC", simnet_events_tx, move || {
         ServerBuilder::new(io)
             .request_middleware(
@@ -1389,8 +1403,8 @@ fn start_ws_rpc_server_runloop(
     let secret_path = config
         .rpc
         .secret_path
-        .clone()
-        .map(|secret| format!("/{secret}"));
+        .as_ref()
+        .map(|_| config.rpc.secret_path_prefix());
 
     spawn_rpc_server_thread("WebSocket RPC", simnet_events_tx, move || {
         // The pubsub handler runs async tasks, so the server carries its
