@@ -180,6 +180,10 @@ impl SurfpoolError {
         Self(error)
     }
 
+    pub fn unsupported_transaction_version(version: u8) -> Self {
+        Self(RpcCustomError::UnsupportedTransactionVersion(version).into())
+    }
+
     pub fn get_token_accounts<T>(owner: Pubkey, filter: &TokenAccountsFilter, e: T) -> Self
     where
         T: ToString,
