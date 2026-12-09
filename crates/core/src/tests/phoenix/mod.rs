@@ -3098,4 +3098,20 @@ async fn a_script_quotes_what_an_order_would_fill_for() {
     )
     .unwrap();
     assert_eq!(thin, ["false true"]);
+
+    // A quote runs an order on a copy of the book, so it counts as a Phoenix read: a loop of
+    // them stops at the read limit, even caught with pcall.
+    let looped = script_reads(
+        &locker,
+        &format!(
+            r#"function on_slot(ctx)
+                 pcall(function()
+                   for i = 1, 100000 do ctx.phoenix.quote("SOL", "buy", 1, "{}") end
+                 end)
+               end"#,
+            graph.trader
+        ),
+    )
+    .unwrap_err();
+    assert!(looped.contains("Phoenix reads"), "{looped}");
 }
