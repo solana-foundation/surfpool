@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1796826110436,
+  "lastUpdate": 1796831559207,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -1499,6 +1499,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2274.636284735233,
             "range": "2258.1..2338.1",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aelmanaa@users.noreply.github.com",
+            "name": "Amine E.",
+            "username": "aelmanaa"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "f78c85e36d2651d3b5cb781808e345e3c6eb734a",
+          "message": "fix(cli): describe `surfpool run --ip` as the web UI IP address (#979)",
+          "timestamp": "2026-12-09T10:48:03-05:00",
+          "tree_id": "37604febe01eff7e5287303b1a5eaca2345e1e56",
+          "url": "https://github.com/solana-foundation/surfpool/commit/f78c85e36d2651d3b5cb781808e345e3c6eb734a"
+        },
+        "date": 1796831558312,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.5,
+            "range": "98.5..98.6",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64957.3,
+            "range": "62432.2..65664.5",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2310.7,
+            "range": "2300.5..2312.1",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2252.0908453748357,
+            "range": "2251.4..2261.4",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2338.5,
+            "range": "2297.5..2346.3",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2286.594791761499,
+            "range": "2239.9..2292.2",
             "unit": "tx/s"
           }
         ]
