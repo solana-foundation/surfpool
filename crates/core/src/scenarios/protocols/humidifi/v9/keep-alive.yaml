@@ -1,8 +1,14 @@
 protocol: HumidiFi
-version: v8
+version: v9
 account_type: MarketState
 
 raw_layout: true
+raw_layout_guard:
+  size: 1728
+  tag_offset: 8
+  tag: [44, 90, 19, 124, 56, 111, 47, 150]
+  version_offset: 1720
+  versions: [8, 9]
 
 templates:
   - id: humidifi-quote-publication

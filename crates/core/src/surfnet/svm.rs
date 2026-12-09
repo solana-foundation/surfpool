@@ -59,6 +59,7 @@ use solana_runtime_transaction::transaction_meta::TransactionConfiguration;
 use solana_sdk_ids::{bpf_loader, system_program};
 use solana_signature::Signature;
 use solana_slot_hashes::{MAX_ENTRIES as MAX_SLOT_HASHES_ENTRIES, SlotHashes};
+use solana_svm_transaction::svm_message::{SVMMessage, SVMStaticMessage};
 use solana_system_interface::instruction as system_instruction;
 use solana_sysvar::slot_history::SlotHistory;
 use solana_transaction::versioned::VersionedTransaction;
@@ -2375,8 +2376,7 @@ impl SurfnetSvm {
         else {
             return false;
         };
-        message
-            .get_durable_nonce()
+        SVMMessage::get_durable_nonce(&message)
             .and_then(|address| self.get_account(address).ok().flatten())
             .filter(|account| account.data.len() == solana_nonce::state::State::size())
             .and_then(|account| {
@@ -2386,9 +2386,11 @@ impl SurfnetSvm {
                 )
             })
             .is_some_and(|nonce| {
-                message
-                    .get_ix_signers(solana_nonce::NONCED_TX_MARKER_IX_INDEX as usize)
-                    .any(|signer| signer == &nonce.authority)
+                SVMStaticMessage::get_ix_signers(
+                    &message,
+                    solana_nonce::NONCED_TX_MARKER_IX_INDEX as usize,
+                )
+                .any(|signer| signer == &nonce.authority)
             })
     }
 
