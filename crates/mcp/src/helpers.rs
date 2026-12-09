@@ -28,8 +28,9 @@ pub fn find_next_available_surfnet_port() -> Result<(u16, u16), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::surfnet_port_pair;
     use surfpool_types::DEFAULT_RPC_PORT;
+
+    use super::surfnet_port_pair;
 
     #[test]
     fn port_pair_scan_stops_before_port_arithmetic_overflows() {
