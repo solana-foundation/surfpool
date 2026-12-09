@@ -112,7 +112,8 @@ async fn without_a_secret_every_path_is_served() {
 async fn a_secret_clients_would_mangle_is_refused() {
     let longest = "a".repeat(surfpool_types::SECRET_PATH_LENGTH_MAX);
     let too_long = "a".repeat(surfpool_types::SECRET_PATH_LENGTH_MAX + 1);
-    for secret in [
+    // A failure names the case by its position: a secret, even a test's, is never logged.
+    let mangled = [
         "",
         "token#suffix",
         "a?b",
@@ -120,9 +121,10 @@ async fn a_secret_clients_would_mangle_is_refused() {
         "a%20b",
         "a b",
         too_long.as_str(),
-    ] {
-        let refused = Surfnet::builder().secret_path(secret).start().await;
-        assert!(refused.is_err(), "{secret:?} is refused");
+    ];
+    for (case, secret) in mangled.iter().enumerate() {
+        let refused = Surfnet::builder().secret_path(*secret).start().await;
+        assert!(refused.is_err(), "mangled secret #{case} is refused");
     }
     let surfnet = Surfnet::builder()
         .secret_path(format!("A-z0.9_~{}", &longest[9..]))
