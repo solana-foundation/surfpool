@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.10.0](https://github.com/solana-foundation/surfpool/compare/v1.9.0...v1.10.0) (2026-12-09)
+
+
+### Features
+
+* **core:** surfnet_setMint cheatcode with confidential-transfer config ([#827](https://github.com/solana-foundation/surfpool/issues/827)) ([22ed7dd](https://github.com/solana-foundation/surfpool/commit/22ed7ddaeda0654954b9dd9be8ad31be788d4c7b))
+* **scenarios:** let an override turn keep-alive off with an empty keepAlive ([#989](https://github.com/solana-foundation/surfpool/issues/989)) ([6dfbb13](https://github.com/solana-foundation/surfpool/commit/6dfbb1337f950ba58c4ef0ca04b63733ffec892c))
+* **scenarios:** rework Raydium AMM v4 and CLMM and add CPMM support - state templates by pool address ([#985](https://github.com/solana-foundation/surfpool/issues/985)) ([bee0a9c](https://github.com/solana-foundation/surfpool/commit/bee0a9cfc1c9d4cee2ce34a7881e8c898c8b32f0))
+
+
+### Bug Fixes
+
+* **cli/core/sdk/types:** bound snapshot downloads and allow locking snapshotSubscribe ([#1006](https://github.com/solana-foundation/surfpool/issues/1006)) ([afa7835](https://github.com/solana-foundation/surfpool/commit/afa78355f80283aa3b655ddb15e0a588ea2efe5c))
+* **cli:** describe `surfpool run --ip` as the web UI IP address ([#979](https://github.com/solana-foundation/surfpool/issues/979)) ([f78c85e](https://github.com/solana-foundation/surfpool/commit/f78c85e36d2651d3b5cb781808e345e3c6eb734a))
+* **core:** acknowledge a clock pause without waiting out the slot ([#942](https://github.com/solana-foundation/surfpool/issues/942)) ([d6c5f55](https://github.com/solana-foundation/surfpool/commit/d6c5f55b88c200cf4bf2351c3f9c8fba848d2eab))
+* **core:** align simulation metadata with Agave behavior ([#991](https://github.com/solana-foundation/surfpool/issues/991)) ([9c37db0](https://github.com/solana-foundation/surfpool/commit/9c37db02e9e254a8830310e0203144acb9104ea0))
+* **core:** reject oversized input lists on four RPC methods as Agave does ([#941](https://github.com/solana-foundation/surfpool/issues/941)) ([b66b88b](https://github.com/solana-foundation/surfpool/commit/b66b88bb60de589b3c14a0d78adebfd7bf345a6e))
+* **core:** return -32015 from getTransaction when the datasource reports an unsupported transaction version ([#930](https://github.com/solana-foundation/surfpool/issues/930)) ([2fca126](https://github.com/solana-foundation/surfpool/commit/2fca12638b5c25222a74ff290b845d87c90ab32b))
+* **mcp:** stop Surfnet port scan on overflow ([#920](https://github.com/solana-foundation/surfpool/issues/920)) ([7a7c445](https://github.com/solana-foundation/surfpool/commit/7a7c445c4e8b4bcfbeb5e8f56b5a5b84139085f2))
+* **rpc:** return available transaction simulation metadata ([#869](https://github.com/solana-foundation/surfpool/issues/869)) ([57005de](https://github.com/solana-foundation/surfpool/commit/57005de067b478fc26ffafcffdab7886787afe3b))
+
 ## [1.9.0](https://github.com/solana-foundation/surfpool/compare/v1.8.0...v1.9.0) (2026-12-02)
 
 
