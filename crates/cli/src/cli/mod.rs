@@ -26,9 +26,9 @@ use surfpool_types::{
     AccountSnapshot, BlockProductionMode, CHANGE_TO_DEFAULT_STUDIO_PORT_ONCE_SUPERVISOR_MERGED,
     CheatcodeFilter, DEFAULT_DEVNET_RPC_URL, DEFAULT_GOSSIP_PORT, DEFAULT_MAINNET_RPC_URL,
     DEFAULT_NETWORK_HOST, DEFAULT_RPC_PORT, DEFAULT_SLOT_TIME_MS, DEFAULT_TESTNET_RPC_URL,
-    DEFAULT_TPU_PORT, DEFAULT_TPU_QUIC_PORT, DEFAULT_WS_PORT, RpcConfig, SURFNET_CHEATCODE_METHODS,
-    SimnetConfig, SimnetEvent, StartupPlanner, StudioConfig, SubgraphConfig, SurfpoolConfig,
-    SvmFeatureConfig, parse_feature_pubkey,
+    DEFAULT_TPU_PORT, DEFAULT_TPU_QUIC_PORT, DEFAULT_WS_PORT, RpcConfig, SimnetConfig, SimnetEvent,
+    StartupPlanner, StudioConfig, SubgraphConfig, SurfpoolConfig, SvmFeatureConfig,
+    is_lockable_method, parse_feature_pubkey,
 };
 use txtx_core::manifest::WorkspaceManifest;
 use txtx_gql::kit::{helpers::fs::FileLocation, types::frontend::LogLevel};
@@ -249,6 +249,14 @@ pub struct StartNetworkOptions {
         value_name = "PORT"
     )]
     pub ws_port: u16,
+    /// Bind the TPU QUIC server to this UDP port.
+    #[arg(
+        long = "tpu-quic-port",
+        default_value_t = DEFAULT_TPU_QUIC_PORT,
+        value_name = "PORT",
+        long_help = "Bind the TPU QUIC server to this UDP port. Clients that send transactions straight to the leader, such as `solana program deploy`, find it through getClusterNodes. Use 0 to let the OS pick a free port.\n\nExample: surfpool start --tpu-quic-port 9004"
+    )]
+    pub tpu_quic_port: u16,
     /// Bind RPC, WebSocket, and Studio services to this host.
     #[arg(
         long = "host",
@@ -382,6 +390,9 @@ pub struct StartAccountOptions {
         long_help = "JSON account snapshot to preload. Can be specified multiple times.\n\nThe snapshot format matches the surfnet_exportSnapshot RPC output. Account values can be null to fetch the account from the remote RPC. Later files override earlier files for duplicate keys.\n\nExample: surfpool start --snapshot ./snapshot1.json --snapshot ./snapshot2.json"
     )]
     pub snapshot: Vec<String>,
+    /// Fail startup if any snapshot account cannot be loaded.
+    #[arg(long = "strict-snapshot", requires = "snapshot")]
+    pub strict_snapshot: bool,
     /// Database connection URL for persistent Surfnet state.
     #[arg(
         long = "db",
@@ -486,7 +497,7 @@ pub struct StartSvmOptions {
         default_missing_value = "all",
         value_delimiter = ',',
         value_parser = parse_lockable_method,
-        long_help = "Lock cheatcodes before the RPC server accepts its first request. Locked methods are refused for the life of the surfnet: nothing, including surfnet_enableCheatcode, turns them back on.\n\nWithout a value, locks the whole surfnet: every surfnet_* method, requestAirdrop, the snapshotSubscribe WebSocket import, and the admin methods exit, loadPlugin, reloadPlugin and unloadPlugin. Stop it with Ctrl-C or a signal, since `surfpool stop` relies on exit. With a comma-separated list, locks only those surfnet_* methods.\n\nExample: surfpool start --lock-cheatcodes\nExample: surfpool start --lock-cheatcodes=surfnet_setAccount,surfnet_timeTravel"
+        long_help = "Lock cheatcodes before the RPC server accepts its first request. Locked methods are refused for the life of the surfnet: nothing, including surfnet_enableCheatcode, turns them back on.\n\nWithout a value, locks the whole surfnet: every surfnet_* method, requestAirdrop, the snapshotSubscribe WebSocket import, and the admin methods exit, loadPlugin, reloadPlugin and unloadPlugin. Stop it with Ctrl-C or a signal, since `surfpool stop` relies on exit. With a comma-separated list, locks only those methods: any surfnet_* method, or requestAirdrop, snapshotSubscribe, exit, loadPlugin, reloadPlugin or unloadPlugin.\n\nUse this when clients you don't trust can reach the surfnet. snapshotSubscribe makes the surfnet download a snapshot from a URL the client chooses, so lock it, or the whole surfnet, on any public instance.\n\nExample: surfpool start --lock-cheatcodes\nExample: surfpool start --lock-cheatcodes=surfnet_setAccount,surfnet_timeTravel\nExample: surfpool start --lock-cheatcodes=snapshotSubscribe"
     )]
     pub lock_cheatcodes: Option<Vec<String>>,
 }
@@ -503,11 +514,11 @@ impl StartSvmOptions {
 }
 
 fn parse_lockable_method(method: &str) -> Result<String, String> {
-    if method == "all" || SURFNET_CHEATCODE_METHODS.contains(&method) {
+    if method == "all" || is_lockable_method(method) {
         Ok(method.to_string())
     } else {
         Err(format!(
-            "{method} is not a cheatcode; expected `all` or a surfnet_* method"
+            "{method} can't be locked; expected `all`, a surfnet_* method, or one of requestAirdrop, snapshotSubscribe, exit, loadPlugin, reloadPlugin, unloadPlugin"
         ))
     }
 }
@@ -648,7 +659,7 @@ impl StartSimnet {
             ws_port: self.network.ws_port,
             gossip_port: DEFAULT_GOSSIP_PORT,
             tpu_port: DEFAULT_TPU_PORT,
-            tpu_quic_port: DEFAULT_TPU_QUIC_PORT,
+            tpu_quic_port: self.network.tpu_quic_port,
             cheatcode_lock: self.svm.cheatcode_lock(),
         }
     }
@@ -719,7 +730,6 @@ impl StartSimnet {
             block_production_mode: self.svm.block_production_mode.clone(),
             airdrop_addresses,
             airdrop_token_amount: self.accounts.airdrop_token_amount,
-            expiry: None,
             offline_mode: self.network.offline,
             instruction_profiling_enabled: !self.observability.disable_instruction_profiling,
             max_profiles: self.observability.max_profiles,
@@ -732,6 +742,7 @@ impl StartSimnet {
             skip_blockhash_check: self.svm.skip_blockhash_check,
             surfnet_id: self.accounts.surfnet_id.clone(),
             snapshot,
+            strict_snapshot: self.accounts.strict_snapshot,
             genesis_hash: self.network.genesis_hash,
         }
     }
@@ -1400,6 +1411,28 @@ mod tests {
             ]
         );
         assert_eq!(cmd.project.runbooks, vec!["deploy", "seed"]);
+    }
+
+    #[test]
+    fn strict_snapshot_requires_snapshot_and_reaches_config() {
+        let err = Opts::try_parse_from(["surfpool", "start", "--strict-snapshot"])
+            .expect_err("strict snapshot requires a snapshot file");
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+
+        let default_cmd = parse_start(&["surfpool", "start"]);
+        assert!(
+            !default_cmd
+                .simnet_config(vec![], BTreeMap::new())
+                .strict_snapshot
+        );
+        let cmd = parse_start(&[
+            "surfpool",
+            "start",
+            "--snapshot",
+            "snapshot.json",
+            "--strict-snapshot",
+        ]);
+        assert!(cmd.simnet_config(vec![], BTreeMap::new()).strict_snapshot);
     }
 
     #[test]

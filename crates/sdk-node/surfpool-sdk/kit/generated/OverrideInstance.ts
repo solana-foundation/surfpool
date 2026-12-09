@@ -20,8 +20,8 @@ templateId: string,
  */
 values: Record<string, unknown>, 
 /**
- * Relative slot when this override should be applied (1 = one slot after registration;
- * a slot lasts the surfnet's configured slot time, 250ms by default)
+ * Slot offset from the scenario's base slot (0 = the base slot itself, by default the next
+ * slot the surfnet produces; a slot lasts the surfnet's configured slot time, 250ms by default)
  */
 scenarioRelativeSlot: number | bigint, 
 /**
@@ -36,6 +36,11 @@ enabled: boolean,
  * Whether to fetch fresh account data just before transaction execution
  */
 fetchBeforeUse?: boolean, 
+/**
+ * Keep-alive for the account this override writes. Absent, the template's keep-alive applies;
+ * `[]` turns it off. Only `[]` is supported: any other value acts as if the field were absent.
+ */
+keepAlive?: unknown, 
 /**
  * Account address to override - use pubkey for known addresses or pda for derived addresses
  */

@@ -14,13 +14,22 @@ Protocols that are natively supported by Surfpool will have their IDLs included 
 
 **Currently supported protocols:**
 - **Pyth v2** - Price oracle with 4 price feed templates (SOL/USD, BTC/USD, ETH/BTC, ETH/USD)
+- **Chainlink** - Data feeds of the Store program, with a template for a feed's latest round. See [protocols/chainlink/README.md](./protocols/chainlink/README.md)
 - **Jupiter v6** - DEX aggregator with TokenLedger manipulation template
-- **Switchboard On-Demand** - On-demand oracle with QuoteAccount override template
-- **Kamino** – Lending (v1.23.0), Scope oracle, Farms, Swap/LIMO, Earn vaults and Liquidity, across six programs. See [protocols/kamino/README.md](./protocols/kamino/README.md)
-- **Drift v2** - Perp and spot markets, user state, and global state
+- **Kamino** – Lending (v1.27.0), Scope oracle, Farms, Swap/LIMO, Earn vaults and Liquidity, across six programs. See [protocols/kamino/README.md](./protocols/kamino/README.md)
+- **BisonFi v3** – Proprietary market maker with price, depth and spread templates; its quote and market tick are kept alive. See [protocols/bisonfi/README.md](./protocols/bisonfi/README.md)
 - **Pump v1** - Bonding curve launchpad with curve reserve and global config override templates
 - **Phoenix Eternal** - Perpetuals venue with trader collateral, mark price, maintenance margin, market fee, withdraw limit, trader capability, stop-loss trigger and delegated permission templates. See [protocols/phoenix-eternal/README.md](./protocols/phoenix-eternal/README.md)
 - **PumpSwap v1** - Constant-product AMM with pool state and global config override templates, including canonical pool derivation for migrated pump.fun coins
+- **GoonFi V2** - Proprietary market maker (no published IDL), with price, reference-band, size-impact and vault-inventory templates; its oracle is kept alive and callers choose the market, oracle or vault account. See [protocols/goonfi/v2/README.md](./protocols/goonfi/v2/README.md)
+- **HumidiFi v8** - Proprietary market maker (no published IDL), with price, spread and vault-inventory templates; its quote is kept alive. Callers choose the market or vault account. See [protocols/humidifi/v8/README.md](./protocols/humidifi/v8/README.md)
+- **OpenBook v2** - Central limit order book with a market fee, expiry and deposit template and an open orders position template; callers choose the market or open orders account. See [protocols/openbook/v2/README.md](./protocols/openbook/v2/README.md)
+ - **SolFi v2** – Proprietary market maker (no published IDL, not Anchor), with price, size-impact,
+   swap-pressure and vault-inventory templates; its oracle is kept alive. See
+   [protocols/solfi/v2/README.md](./protocols/solfi/v2/README.md)
+- **Whirlpool v1** - Orca's concentrated-liquidity AMM, addressed by pool, with the shared fee config override template. See [protocols/whirlpool/README.md](./protocols/whirlpool/README.md)
+- **Meteora DLMM / DAMM v2** - Dynamic liquidity market maker and constant-product pools, with by-address pool templates covering price, status, and fees. See [protocols/meteora/README.md](./protocols/meteora/README.md)
+- **Raydium AMM v4 / CLMM / CPMM** - Classic constant-product pools, concentrated-liquidity pools and CP-Swap pools, with pool state, fees, and swap stats override templates. See [protocols/raydium/README.md](./protocols/raydium/README.md)
 
 For custom protocols, an IDL can be registered at runtime using the [`surfnet_registerIdl`](https://docs.surfpool.run/rpc/cheatcodes#surfnet-registeridl) RPC cheatcode.
 
@@ -36,16 +45,23 @@ whole struct or array) also works, but it must be **complete** - every field of 
 padding included - because the account is re-encoded with Borsh. An out-of-range index or a
 non-numeric segment on an array is a hard error, never a silent write elsewhere.
 
-An override is applied once. Its resulting account state remains in later slots until a transaction
-or another override writes that account again.
+An override is applied once, when the surfnet produces its slot; nothing is applied during the
+registration call. Its resulting account state remains in later slots until a transaction or another
+override writes that account again. The exception is [keep-alive](#keep-alive), which rewrites the
+fields a protocol's own off-chain actor would every slot.
+`surfnet_timeTravel` produces only the next slot before it jumps, so overrides scheduled in the slots
+it skips are never applied; step one slot at a time to play a scenario under a paused clock.
 
-### Kamino integration tests
+### On-chain integration tests
 
-Byte-level Kamino coverage lives in `crates/core/src/tests/kamino/`. Those tests fetch the real
+Byte-level Kamino, BisonFi and OpenBook v2 coverage lives in `crates/core/src/tests/kamino/`,
+`crates/core/src/tests/bisonfi/` and `crates/core/src/tests/openbook/`. These tests fetch real
 accounts from mainnet, so they need a network connection and are compiled only behind a feature:
 
 ```
 cargo test -p surfpool-core --features integration-tests kamino
+cargo test -p surfpool-core --features integration-tests bisonfi
+cargo test -p surfpool-core --features integration-tests openbook
 ```
 
 Set `SURFPOOL_TEST_RPC_URL` to use a private endpoint instead of the public one. The default test
@@ -79,11 +95,65 @@ Each collection uses exactly one write model: an IDL-backed collection cannot se
 compiled into Surfpool's built-in template registry; there is no runtime raw-layout registration
 endpoint.
 
+### Keep-alive
+
+Some accounts are rewritten every slot by the protocol's own off-chain actor, such as a market maker
+republishing its quote. Nobody runs those actors against a surfnet, so a template can import
+keep-alive templates: ordinary override templates in a separate file of the protocol, loaded with
+`TemplateRegistry::load_keep_alive` and never offered in Studio or MCP. A template imports them in its
+`keep_alive` list, or a whole file at its top level; a template's own list replaces the file's, and
+`keep_alive: []` turns it off.
+
+```yaml
+templates:
+  - id: example-vault-balance
+    properties:
+      - path: balance
+        offset: 64
+        encoding: u64
+      - path: oracle
+        type: input
+        value_type: pubkey
+        description: The oracle of the vault's market
+    keep_alive:
+      - template: example-oracle-fresh
+        address: { type: input, value: oracle }
+        values: { publication_slot: $slot, publication_time: $unix_ms }
+```
+
+| `address` | Writes |
+|---|---|
+| `{ type: override }` | the account the importing override writes |
+| `{ type: input, value: oracle }` | the pubkey given in that `input` property (`value_type: pubkey`, never written) |
+| `{ type: pubkey, value: <address> }` | a fixed account |
+| `{ type: pda, program_id, seeds }` | a derived account; seeds resolve against the override's values |
+
+`$slot`, `$slot±N` and `$unix_s`/`ms`/`us`/`ns` in `values` are filled from the slot and its Clock
+time; other values are written as given.
+
+Keep-alive starts in the slot the importing override plays and rewrites its fields every slot, after
+that slot's overrides, until the network is reset. An override of one of those fields therefore
+never takes effect. An account not yet in the surfnet is fetched from the remote first, unless it,
+or its owner with its owned accounts, is marked offline. Keep-alive is kept in memory only: after a restart on a persistent database it stops
+until an importing override plays again.
+
+An override can turn keep-alive off for the account it writes with `"keepAlive": []`, as `keep_alive: []`
+does for a template. From that override's slot on, nothing rewrites the account, including keep-alive
+that earlier overrides started, so its fields age as the clock moves on, for example to test a stale
+price. The override must write a value for this to take effect. Without the field, the template's
+keep-alive applies as usual. To keep fresh an account a transaction reads but no scenario names, give
+it an override of its own.
+
 ### Override Templates
 Directly using the `surfnet_registerScenario` endpoint requires building out a map of account keys that are specific to the schema of the account that is being written to.
 This is a cumbersome process in most cases.
 Override templates that are registered in the Surfpool repo will automatically be available in Surfpool Studio's drag-and-drop UI for creating scenarios.
 This UI will automatically create the `surfnet_registerScenario` payload for you, eliminating the complexity from the process.
+
+A collection tagged `clock-sensitive` holds accounts with a time or slot the program checks against the Clock, such as a
+Pyth price's `publish_time` or the oracle staleness window of Phoenix markets. Playing such a scenario with the clock paused
+leaves fetched accounts ahead of the surfnet's time, and the program can refuse transactions; Studio warns before pausing for
+them. The tag applies to every template in the collection, including ones without a time check.
 
 ## Creating Native Scenario Support for a Protocol
 Having a protocol being natively supported by Surfpool Scenarios will allow users to easily create scenarios to override account states for that protocol.
@@ -96,6 +166,7 @@ The following steps can be followed to natively support a protocol:
     1. This file is what will populate Surfpool Studio's UI with the protocol details. The Pyth override file linked above produces the following in the UI:
    ![Pyth Overrides](../../../..//doc/assets/pyth-overrides.png)
  4. Update the [registry.rs](./registry.rs) file. A small amount of code has to be written to wire together the template registry, the `overrides.yaml`, and the `idl.json`. See the `load_pyth_overrides` and `load_jupiter_overrides` functions for examples.
+ 5. If the protocol's own off-chain actor rewrites accounts every slot, add a keep-alive file with the templates it writes, load it with `load_keep_alive`, and import them from the override templates. See [Keep-alive](#keep-alive).
 
 If any part of these instructions are beyond your skill level or availability, but you'd like to see a specific protocol supported, feel free to [Open an Issue to Support a new Protocol](https://github.com/solana-foundation/surfpool/issues/new?template=native-scenario-support-for-protocol.md)!
 Opening an issue to signal interest is a big help.

@@ -61,6 +61,8 @@ pub fn generate_command(rpc_port: u16, ws_port: u16) -> Command {
     cmd.arg("start");
     cmd.arg("--port").arg(format!("{}", rpc_port));
     cmd.arg("--ws-port").arg(format!("{}", ws_port));
+    // Surfnets started here run side by side, so none can claim the default TPU port.
+    cmd.arg("--tpu-quic-port").arg("0");
     cmd.arg("--no-deploy");
     cmd
 }
@@ -90,12 +92,7 @@ pub fn run_headless(surfnet_id: u16, rpc_port: u16, ws_port: u16) -> StartSurfne
     config.rpc.bind_port = rpc_port;
     config.rpc.ws_port = ws_port;
 
-    let simnet_config = SimnetConfig {
-        expiry: Some(15 * 60 * 1000),
-        ..Default::default()
-    };
-
-    config.simnets = vec![simnet_config];
+    config.simnets = vec![SimnetConfig::default()];
 
     let handle = hiro_system_kit::thread_named("surfnet").spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -100,6 +100,22 @@ docker run --rm \
 
 For fully custom externally visible URLs, such as TLS termination or remapped ports, override `SURFPOOL_PUBLIC_RPC_URL`, `SURFPOOL_PUBLIC_WS_URL`, and `SURFPOOL_PUBLIC_STUDIO_URL`.
 
+### Exposing a surfnet to untrusted clients
+
+Surfpool is built for local development, so by default any client that can reach the RPC can use cheatcodes, airdrop SOL, load plugins, stop the surfnet, and import a snapshot from a URL of its choosing, which makes the surfnet send requests to that URL. Before exposing a surfnet to clients you don't trust, start it with `--lock-cheatcodes`:
+
+```console
+surfpool start --lock-cheatcodes
+```
+
+Without a value, this locks every `surfnet_*` method, `requestAirdrop`, the `snapshotSubscribe` WebSocket import, and the `exit`, `loadPlugin`, `reloadPlugin` and `unloadPlugin` admin methods for the life of the surfnet, so it behaves like a plain validator RPC. Stop it with Ctrl-C or a signal, since `surfpool stop` relies on `exit`.
+
+To keep some cheatcodes available, lock a list of methods instead. Include `snapshotSubscribe` on any public instance:
+
+```console
+surfpool start --lock-cheatcodes=snapshotSubscribe,requestAirdrop,exit,loadPlugin,reloadPlugin,unloadPlugin
+```
+
 Verify installation:
 
 ```console
@@ -129,6 +145,17 @@ surfpool start --help
 ```
 
 Is documenting all the options available.
+
+To fail startup when a declared snapshot account cannot be loaded, use:
+
+```console
+surfpool start --snapshot dependencies.json --strict-snapshot
+```
+
+The flag requires `--snapshot` and preserves its JSON format (`null` fetches upstream).
+Failures, including missing required program data, abort before RPC startup; default
+loading remains best effort. Strict loading neither discovers protocol dependencies
+nor rolls back partial database writes.
 
 ## Crypto Infrastructure as Code: A New Standard in Web3
 

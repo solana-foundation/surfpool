@@ -3,28 +3,55 @@ use std::{
     sync::OnceLock,
 };
 
-use surfpool_types::{OverrideInstance, OverrideTemplate, YamlOverrideTemplateCollection};
+use surfpool_types::{
+    KeepAliveAddress, OverrideInstance, OverrideTemplate, PropertyKind, RawEncoding,
+    YamlOverrideTemplateCollection,
+};
 
 pub const PYTH_V2_IDL_CONTENT: &str = include_str!("./protocols/pyth/v2/idl.json");
 pub const PYTH_V2_OVERRIDES_CONTENT: &str = include_str!("./protocols/pyth/v2/overrides.yaml");
+
+pub const CHAINLINK_V1_IDL_CONTENT: &str = include_str!("./protocols/chainlink/v1/idl.json");
+pub const CHAINLINK_V1_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/chainlink/v1/overrides.yaml");
 
 pub const JUPITER_V6_IDL_CONTENT: &str = include_str!("./protocols/jupiter/v6/idl.json");
 pub const JUPITER_V6_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/jupiter/v6/overrides.yaml");
 
-pub const RAYDIUM_CLMM_IDL_CONTENT: &str = include_str!("./protocols/raydium/v3/idl.json");
+pub const RAYDIUM_CLMM_IDL_CONTENT: &str = include_str!("./protocols/raydium/clmm/v1/idl.json");
 pub const RAYDIUM_CLMM_OVERRIDES_CONTENT: &str =
-    include_str!("./protocols/raydium/v3/overrides.yaml");
+    include_str!("./protocols/raydium/clmm/v1/overrides.yaml");
 
 pub const RAYDIUM_AMM_V4_IDL_CONTENT: &str = include_str!("./protocols/raydium/v4/idl.json");
 pub const RAYDIUM_AMM_V4_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/raydium/v4/overrides.yaml");
 
+pub const RAYDIUM_CPMM_IDL_CONTENT: &str = include_str!("./protocols/raydium/cpmm/v1/idl.json");
+pub const RAYDIUM_CPMM_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/raydium/cpmm/v1/overrides.yaml");
+
 pub const METEORA_DLMM_IDL_CONTENT: &str = include_str!("./protocols/meteora/dlmm/v1/idl.json");
 pub const METEORA_DLMM_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/meteora/dlmm/v1/overrides.yaml");
+
+pub const METEORA_DAMM_V2_IDL_CONTENT: &str =
+    include_str!("./protocols/meteora/damm-v2/v1/idl.json");
+pub const METEORA_DAMM_V2_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/meteora/damm-v2/v1/overrides.yaml");
 pub const KAMINO_V1_IDL_CONTENT: &str = include_str!("./protocols/kamino/v1/idl.json");
 pub const KAMINO_V1_OVERRIDES_CONTENT: &str = include_str!("./protocols/kamino/v1/overrides.yaml");
+
+pub const SOLFI_ORACLE_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/solfi/v2/oracle-overrides.yaml");
+pub const SOLFI_MARKET_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/solfi/v2/market-overrides.yaml");
+pub const SOLFI_VAULT_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/solfi/v2/vault-overrides.yaml");
+pub const SOLFI_KEEP_ALIVE_CONTENT: &str = include_str!("./protocols/solfi/v2/keep-alive.yaml");
+
+pub const BISONFI_OVERRIDES_CONTENT: &str = include_str!("./protocols/bisonfi/overrides.yaml");
+pub const BISONFI_KEEP_ALIVE_CONTENT: &str = include_str!("./protocols/bisonfi/keep-alive.yaml");
 
 pub const KAMINO_SCOPE_IDL_CONTENT: &str = include_str!("./protocols/kamino/scope/v1/idl.json");
 pub const KAMINO_SCOPE_OVERRIDES_CONTENT: &str =
@@ -47,11 +74,24 @@ pub const KAMINO_LIQUIDITY_IDL_CONTENT: &str =
 pub const KAMINO_LIQUIDITY_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/kamino/liquidity/v1/overrides.yaml");
 
-pub const DRIFT_V2_IDL_CONTENT: &str = include_str!("./protocols/drift/v2/idl.json");
-pub const DRIFT_V2_OVERRIDES_CONTENT: &str = include_str!("./protocols/drift/v2/overrides.yaml");
+pub const GOONFI_ORACLE_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/goonfi/v2/oracle-overrides.yaml");
+pub const GOONFI_MARKET_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/goonfi/v2/market-overrides.yaml");
+pub const GOONFI_VAULT_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/goonfi/v2/vault-overrides.yaml");
+pub const GOONFI_KEEP_ALIVE_CONTENT: &str = include_str!("./protocols/goonfi/v2/keep-alive.yaml");
 
-pub const WHIRLPOOL_IDL_CONTENT: &str = include_str!("./protocols/whirlpool/idl.json");
-pub const WHIRLPOOL_OVERRIDES_CONTENT: &str = include_str!("./protocols/whirlpool/overrides.yaml");
+pub const HUMIDIFI_MARKET_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/humidifi/v8/market-overrides.yaml");
+pub const HUMIDIFI_VAULT_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/humidifi/v8/vault-overrides.yaml");
+pub const HUMIDIFI_KEEP_ALIVE_CONTENT: &str =
+    include_str!("./protocols/humidifi/v8/keep-alive.yaml");
+
+pub const WHIRLPOOL_IDL_CONTENT: &str = include_str!("./protocols/whirlpool/v1/idl.json");
+pub const WHIRLPOOL_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/whirlpool/v1/overrides.yaml");
 
 pub const SPL_TOKEN_IDL_CONTENT: &str = include_str!("./protocols/spl-token/idl.json");
 pub const SPL_TOKEN_OVERRIDES_CONTENT: &str = include_str!("./protocols/spl-token/overrides.yaml");
@@ -68,11 +108,18 @@ pub const PHOENIX_ETERNAL_IDL_CONTENT: &str =
 pub const PHOENIX_ETERNAL_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/phoenix-eternal/v1/overrides.yaml");
 
+pub const OPENBOOK_V2_IDL_CONTENT: &str = include_str!("./protocols/openbook/v2/idl.json");
+pub const OPENBOOK_V2_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/openbook/v2/overrides.yaml");
+
 /// Registry for managing override templates loaded from YAML files
 #[derive(Clone, Debug, Default)]
 pub struct TemplateRegistry {
     /// Map of template ID to template
     pub templates: BTreeMap<String, OverrideTemplate>,
+    /// Keep-alive templates, which override templates import. [`TemplateRegistry::get`] finds them
+    /// so overrides can apply them, but they are never listed: users do not pick them.
+    pub keep_alive_templates: BTreeMap<String, OverrideTemplate>,
 }
 
 /// The bundled template registry, parsed once and reused by scenario execution.
@@ -87,12 +134,23 @@ pub(crate) fn account_data_values(
     instance: &OverrideInstance,
     template: Option<&OverrideTemplate>,
 ) -> (HashMap<String, serde_json::Value>, usize, usize) {
-    let pda_refs = instance.account.get_pda_seed_references();
+    let mut pda_refs = instance.account.get_pda_seed_references();
+    pda_refs.extend(
+        template
+            .into_iter()
+            .flat_map(OverrideTemplate::keep_alive_pda_seeds),
+    );
+    // Keep-alive inputs only name the account a keep-alive writes, so they count as selectors.
     let constant_refs: HashSet<&str> = template
         .into_iter()
-        .flat_map(|template| template.properties.iter())
-        .filter(|property| property.is_constant_ref())
-        .map(|property| property.path.as_str())
+        .flat_map(|template| {
+            template
+                .properties
+                .iter()
+                .filter(|property| property.is_constant_ref())
+                .map(|property| property.path.as_str())
+                .chain(template.keep_alive_inputs())
+        })
         .collect();
     let values = instance
         .values
@@ -108,20 +166,126 @@ impl TemplateRegistry {
     pub fn new() -> Self {
         let mut default = Self::default();
         default.load_pyth_overrides();
+        default.load_chainlink_overrides();
         default.load_jupiter_overrides();
         default.load_raydium_overrides();
         default.load_meteora_overrides();
         default.load_kamino_overrides();
-        default.load_drift_overrides();
+        default.load_goonfi_overrides();
+        default.load_humidifi_overrides();
+        default.load_solfi_overrides();
+        default.load_bisonfi_overrides();
         default.load_whirlpool_overrides();
         default.load_spl_token_overrides();
         default.load_pump_overrides();
         default.load_phoenix_overrides();
+        default.load_openbook_overrides();
+        if let Err(e) = default.check_keep_alive_imports() {
+            panic!("unable to load the override templates: {e}");
+        }
         default
+    }
+
+    /// Loads a protocol's keep-alive file: plain override templates that other templates import
+    /// and users never list or pick. IDs must be unused.
+    pub fn load_keep_alive(
+        &mut self,
+        idl: Option<anchor_lang_idl::types::Idl>,
+        content: &str,
+        protocol_name: &str,
+    ) {
+        let what = format!("{protocol_name} keep-alive");
+        let collection = serde_yaml::from_str::<YamlOverrideTemplateCollection>(content)
+            .unwrap_or_else(|e| panic!("unable to load {what}: {e}"));
+        let templates = Self::build_templates(idl, collection, &what);
+        for template in &templates {
+            if self.templates.contains_key(&template.id)
+                || self.keep_alive_templates.contains_key(&template.id)
+            {
+                panic!("unable to load {what}: '{}' is already an ID", template.id);
+            }
+            if !template.keep_alive.is_empty() {
+                panic!(
+                    "unable to load {what}: '{}' is a keep-alive template and cannot import keep-alive",
+                    template.id
+                );
+            }
+        }
+        for template in templates {
+            self.keep_alive_templates
+                .insert(template.id.clone(), template);
+        }
+    }
+
+    /// A keep-alive template by ID.
+    pub fn keep_alive_template(&self, id: &str) -> Option<&OverrideTemplate> {
+        self.keep_alive_templates.get(id)
+    }
+
+    /// Fails on a keep-alive import the registry cannot apply: its template must be a loaded
+    /// keep-alive template that has every property it sets, and an input address must name a
+    /// pubkey input of the importing template.
+    pub fn check_keep_alive_imports(&self) -> Result<(), String> {
+        for template in self.templates.values() {
+            for import in &template.keep_alive {
+                let fail = |reason: String| {
+                    Err(format!(
+                        "template '{}' failed to import keep-alive '{}': {reason}",
+                        template.id, import.template
+                    ))
+                };
+                import.validate().or_else(fail)?;
+                let Some(keep_alive) = self.keep_alive_templates.get(&import.template) else {
+                    return fail("no keep-alive file defines it".to_string());
+                };
+                for (path, value) in &import.values {
+                    let Some(property) = keep_alive.properties.iter().find(|p| &p.path == path)
+                    else {
+                        return fail(format!("it has no property '{path}'"));
+                    };
+                    // A slot encoding writes the current slot plus the value, so `$slot` would
+                    // write twice the slot.
+                    let is_placeholder = value.as_str().is_some_and(|v| v.trim().starts_with('$'));
+                    if is_placeholder
+                        && matches!(
+                            property.encoding,
+                            Some(RawEncoding::Slot { .. } | RawEncoding::SlotXor { .. })
+                        )
+                    {
+                        return fail(format!(
+                            "'{path}' is slot-encoded and already tracks the slot: give it a lead, \
+                             not {value}"
+                        ));
+                    }
+                }
+                if let KeepAliveAddress::Input(name) = &import.address {
+                    let is_pubkey_input = template.properties.iter().any(|property| {
+                        &property.path == name
+                            && matches!(
+                                &property.kind,
+                                PropertyKind::Input { value_type }
+                                    if *value_type == anchor_lang_idl::types::IdlType::Pubkey
+                            )
+                    });
+                    if !is_pubkey_input {
+                        return fail(format!("'{name}' is not a pubkey input of the template"));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn load_pyth_overrides(&mut self) {
         self.load_protocol_overrides(PYTH_V2_IDL_CONTENT, PYTH_V2_OVERRIDES_CONTENT, "pyth");
+    }
+
+    pub fn load_chainlink_overrides(&mut self) {
+        self.load_protocol_overrides(
+            CHAINLINK_V1_IDL_CONTENT,
+            CHAINLINK_V1_OVERRIDES_CONTENT,
+            "chainlink",
+        );
     }
 
     pub fn load_jupiter_overrides(&mut self) {
@@ -138,6 +302,11 @@ impl TemplateRegistry {
             METEORA_DLMM_OVERRIDES_CONTENT,
             "meteora",
         );
+        self.load_protocol_overrides(
+            METEORA_DAMM_V2_IDL_CONTENT,
+            METEORA_DAMM_V2_OVERRIDES_CONTENT,
+            "meteora",
+        );
     }
 
     pub fn load_raydium_overrides(&mut self) {
@@ -151,6 +320,23 @@ impl TemplateRegistry {
             RAYDIUM_AMM_V4_OVERRIDES_CONTENT,
             "raydium",
         );
+        self.load_protocol_overrides(
+            RAYDIUM_CPMM_IDL_CONTENT,
+            RAYDIUM_CPMM_OVERRIDES_CONTENT,
+            "raydium",
+        );
+    }
+
+    pub fn load_solfi_overrides(&mut self) {
+        self.load_raw_layout_overrides(SOLFI_ORACLE_OVERRIDES_CONTENT, "solfi-oracle");
+        self.load_raw_layout_overrides(SOLFI_MARKET_OVERRIDES_CONTENT, "solfi-market");
+        self.load_raw_layout_overrides(SOLFI_VAULT_OVERRIDES_CONTENT, "solfi-vault");
+        self.load_keep_alive(None, SOLFI_KEEP_ALIVE_CONTENT, "solfi");
+    }
+
+    pub fn load_bisonfi_overrides(&mut self) {
+        self.load_raw_layout_overrides(BISONFI_OVERRIDES_CONTENT, "bisonfi");
+        self.load_keep_alive(None, BISONFI_KEEP_ALIVE_CONTENT, "bisonfi");
     }
 
     pub fn load_kamino_overrides(&mut self) {
@@ -187,8 +373,17 @@ impl TemplateRegistry {
         );
     }
 
-    pub fn load_drift_overrides(&mut self) {
-        self.load_protocol_overrides(DRIFT_V2_IDL_CONTENT, DRIFT_V2_OVERRIDES_CONTENT, "drift");
+    pub fn load_goonfi_overrides(&mut self) {
+        self.load_raw_layout_overrides(GOONFI_ORACLE_OVERRIDES_CONTENT, "goonfi-oracle");
+        self.load_raw_layout_overrides(GOONFI_MARKET_OVERRIDES_CONTENT, "goonfi-market");
+        self.load_raw_layout_overrides(GOONFI_VAULT_OVERRIDES_CONTENT, "goonfi-vault");
+        self.load_keep_alive(None, GOONFI_KEEP_ALIVE_CONTENT, "goonfi");
+    }
+
+    pub fn load_humidifi_overrides(&mut self) {
+        self.load_raw_layout_overrides(HUMIDIFI_MARKET_OVERRIDES_CONTENT, "humidifi-market");
+        self.load_raw_layout_overrides(HUMIDIFI_VAULT_OVERRIDES_CONTENT, "humidifi-vault");
+        self.load_keep_alive(None, HUMIDIFI_KEEP_ALIVE_CONTENT, "humidifi");
     }
 
     pub fn load_whirlpool_overrides(&mut self) {
@@ -224,6 +419,14 @@ impl TemplateRegistry {
         );
     }
 
+    pub fn load_openbook_overrides(&mut self) {
+        self.load_protocol_overrides(
+            OPENBOOK_V2_IDL_CONTENT,
+            OPENBOOK_V2_OVERRIDES_CONTENT,
+            "openbook",
+        );
+    }
+
     fn load_protocol_overrides(
         &mut self,
         idl_content: &str,
@@ -254,49 +457,8 @@ impl TemplateRegistry {
                 Ok(c) => c,
                 Err(e) => panic!("unable to load {} overrides: {}", protocol_name, e),
             };
-
-        match (idl.is_some(), collection.raw_layout) {
-            (true, true) => panic!(
-                "unable to load {protocol_name} overrides: a collection cannot contain both an IDL and raw_layout"
-            ),
-            (false, false) => panic!(
-                "unable to load {protocol_name} overrides: an IDL-less collection must set raw_layout: true"
-            ),
-            _ => {}
-        }
-        let requires_raw_layout = idl.is_none();
-
-        // Convert all templates in the collection
-        let templates = collection
-            .to_override_templates(idl)
-            .unwrap_or_else(|e| panic!("unable to load {} overrides: {}", protocol_name, e));
-
-        // Validate the entire collection before mutating the registry, so one malformed entry
-        // cannot leave its valid siblings partially registered.
-        if requires_raw_layout {
-            for template in &templates {
-                template
-                    .validate_raw_layout()
-                    .unwrap_or_else(|e| {
-                        panic!(
-                            "unable to load {protocol_name} overrides: invalid raw-layout template '{}': {e}",
-                            template.id
-                        )
-                    });
-                for property in &template.properties {
-                    if property
-                        .description
-                        .as_deref()
-                        .is_none_or(|description| description.trim().is_empty())
-                    {
-                        panic!(
-                            "unable to load {protocol_name} overrides: raw-layout property '{}:{}' must define a description",
-                            template.id, property.path
-                        );
-                    }
-                }
-            }
-        }
+        let templates =
+            Self::build_templates(idl, collection, &format!("{protocol_name} overrides"));
 
         // Register each template
         for template in templates {
@@ -305,9 +467,59 @@ impl TemplateRegistry {
         }
     }
 
+    /// Converts and validates a whole collection before anything is registered, so one malformed
+    /// entry cannot leave its valid siblings partially registered.
+    fn build_templates(
+        idl: Option<anchor_lang_idl::types::Idl>,
+        collection: YamlOverrideTemplateCollection,
+        what: &str,
+    ) -> Vec<OverrideTemplate> {
+        match (idl.is_some(), collection.raw_layout) {
+            (true, true) => panic!(
+                "unable to load {what}: a collection cannot contain both an IDL and raw_layout"
+            ),
+            (false, false) => {
+                panic!("unable to load {what}: an IDL-less collection must set raw_layout: true")
+            }
+            _ => {}
+        }
+        let requires_raw_layout = idl.is_none();
+
+        // Convert all templates in the collection
+        let templates = collection
+            .to_override_templates(idl)
+            .unwrap_or_else(|e| panic!("unable to load {what}: {e}"));
+
+        if requires_raw_layout {
+            for template in &templates {
+                template.validate_raw_layout().unwrap_or_else(|e| {
+                    panic!(
+                        "unable to load {what}: invalid raw-layout template '{}': {e}",
+                        template.id
+                    )
+                });
+                for property in &template.properties {
+                    if property
+                        .description
+                        .as_deref()
+                        .is_none_or(|description| description.trim().is_empty())
+                    {
+                        panic!(
+                            "unable to load {what}: raw-layout property '{}:{}' must define a description",
+                            template.id, property.path
+                        );
+                    }
+                }
+            }
+        }
+        templates
+    }
+
     /// Get a template by ID
     pub fn get(&self, template_id: &str) -> Option<&OverrideTemplate> {
-        self.templates.get(template_id)
+        self.templates
+            .get(template_id)
+            .or_else(|| self.keep_alive_templates.get(template_id))
     }
 
     /// Get all templates
@@ -358,21 +570,58 @@ mod tests {
     use surfpool_types::{AccountAddress, PdaSeed};
 
     use super::*;
+    use crate::surfnet::svm::SurfnetSvm;
+
+    #[test]
+    fn collection_llm_context_leads_every_template_context() {
+        let collection: YamlOverrideTemplateCollection = serde_yaml::from_str(
+            r#"
+protocol: Example
+version: v1
+raw_layout: true
+llm_context: |
+  Shared lookup.
+templates:
+  - id: with-own
+    name: With own
+    description: Has its own context
+    address:
+      type: pubkey
+    llm_context: |
+      Own guidance.
+  - id: without-own
+    name: Without own
+    description: Has no context of its own
+    address:
+      type: pubkey
+"#,
+        )
+        .unwrap();
+        let templates = collection.to_override_templates(None).unwrap();
+        assert_eq!(
+            templates[0].llm_context.as_deref(),
+            Some("Shared lookup.\n\nOwn guidance.\n")
+        );
+        assert_eq!(
+            templates[1].llm_context.as_deref(),
+            Some("Shared lookup.\n")
+        );
+    }
 
     #[test]
     fn account_data_values_exclude_constant_ref_selectors() {
         let registry = TemplateRegistry::new();
         let template = registry
-            .get("raydium-amm-custom")
-            .expect("template with a non-PDA constant_ref");
+            .get("pyth-price-feed-v2")
+            .expect("template with a constant_ref");
         let instance = OverrideInstance::new(
             template.id.clone(),
             0,
             AccountAddress::Pubkey(Pubkey::default().to_string()),
         )
         .with_values(HashMap::from([
-            ("market".to_string(), serde_json::json!("selected-market")),
-            ("status".to_string(), serde_json::json!(1)),
+            ("feed_id".to_string(), serde_json::json!("selected-feed")),
+            ("posted_slot".to_string(), serde_json::json!(1)),
         ]));
 
         let (values, pda_refs, constant_refs) = account_data_values(&instance, Some(template));
@@ -380,7 +629,7 @@ mod tests {
         assert_eq!(constant_refs, 1);
         assert_eq!(
             values,
-            HashMap::from([("status".to_string(), serde_json::json!(1))])
+            HashMap::from([("posted_slot".to_string(), serde_json::json!(1))])
         );
     }
 
@@ -589,6 +838,31 @@ mod tests {
     }
 
     #[test]
+    fn pump_pool_virtual_quote_reserves_takes_the_pool_by_address() {
+        let registry = TemplateRegistry::new();
+        let template = registry.get("pump-amm-pool-state").expect("template");
+        assert!(!template.raw_layout);
+        assert_eq!(template.address, AccountAddress::Pubkey(String::new()));
+
+        let property = template
+            .properties
+            .iter()
+            .find(|p| p.path == "virtual_quote_reserves")
+            .expect("pump-amm-pool-state writes virtual_quote_reserves");
+        assert_eq!(property.offset, None);
+        assert_eq!(property.encoding, None);
+        assert_eq!(
+            Some(property),
+            registry
+                .get("pump-amm-canonical-pool")
+                .expect("template")
+                .properties
+                .iter()
+                .find(|p| p.path == "virtual_quote_reserves")
+        );
+    }
+
+    #[test]
     fn pump_pool_address_needs_every_seed_to_resolve() {
         let registry = TemplateRegistry::new();
         let template = registry.get("pump-amm-canonical-pool").expect("template");
@@ -600,32 +874,97 @@ mod tests {
         );
     }
 
+    /// The bundled `Pool` type is 287 bytes with `virtual_quote_reserves` as an i128 at bytes
+    /// 245..261. An IDL write decodes the whole type, so it fails on a shorter pool.
+    #[test]
+    fn pump_virtual_quote_reserves_writes_only_bytes_245_to_261() {
+        const POOL_IDL_LEN: usize = 287;
+        let registry = TemplateRegistry::new();
+        let template = registry.get("pump-amm-canonical-pool").expect("template");
+        let idl = template.idl.as_ref().expect("IDL");
+        let values = HashMap::from([
+            (
+                "virtual_quote_reserves".to_string(),
+                serde_json::json!("-170141183460469231731687303715884105728"),
+            ),
+            (
+                "base_mint".to_string(),
+                serde_json::json!("7LSsEoJGhLeZzGvDofTdNg7M3JttxQqGWNLo6vWMpump"),
+            ),
+        ]);
+        let (account_values, ..) = account_data_values(
+            &OverrideInstance::new(template.id.clone(), 0, template.address.clone())
+                .with_values(values),
+            Some(template),
+        );
+        assert_eq!(
+            account_values.keys().collect::<Vec<_>>(),
+            ["virtual_quote_reserves"]
+        );
+
+        let mut pool: Vec<u8> = (0..300).map(|i| i as u8).collect();
+        for bool_offset in [243, 244, 269, 270] {
+            pool[bool_offset] = 1;
+        }
+        let forged = [
+            &pool[..8],
+            &SurfnetSvm::get_forged_idl_type_data(&pool[8..], idl, "Pool", &account_values)
+                .unwrap(),
+        ]
+        .concat();
+        assert_eq!(forged.len(), pool.len());
+        assert_eq!(forged[..245], pool[..245]);
+        assert_eq!(forged[245..261], i128::MIN.to_le_bytes());
+        assert_eq!(forged[261..], pool[261..]);
+
+        for len in [211, 243, 244, 245, 260, 261, 270, 271, POOL_IDL_LEN - 1] {
+            let error =
+                SurfnetSvm::get_forged_idl_type_data(&pool[8..len], idl, "Pool", &account_values)
+                    .unwrap_err();
+            assert!(
+                error.to_string().contains("Failed to deserialize"),
+                "{len}: {error}"
+            );
+        }
+        SurfnetSvm::get_forged_idl_type_data(&pool[8..POOL_IDL_LEN], idl, "Pool", &account_values)
+            .expect("a pool as long as its IDL type");
+    }
+
     #[test]
     fn test_registry_loads_all_protocols() {
         let registry = TemplateRegistry::new();
 
-        // Pyth (1) + Jupiter (1) + Raydium CLMM (1) + Raydium AMM v4 (4) + Drift (4) + Meteora (2)
+        // Pyth (1) + Chainlink (1) + Jupiter (1) + Raydium CLMM (3) + Raydium AMM v4 (3)
+        // + Raydium CPMM (2) + Meteora (DLMM 1, DAMM v2 2)
         // + Kamino (Lend 17, Scope 3, Farms 5, Swap 2, Vault 5, Liquidity 4 = 36)
-        // + Whirlpool (6) + SPL Token (2) + Pump (2) + PumpSwap (3) + Phoenix Eternal (19) = 81
+        // + Whirlpool (2) + SPL Token (2) + Pump (2) + PumpSwap (3) + GoonFi (4) + HumidiFi (3)
+        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2) = 94
         assert_eq!(
             registry.count(),
-            81,
-            "Registry should load 81 templates total"
+            94,
+            "Registry should load 94 templates total"
         );
 
         assert!(registry.contains("pyth-price-feed-v2"));
 
+        assert!(registry.contains("chainlink-data-feed"));
+
         assert!(registry.contains("jupiter-token-ledger-override"));
 
         assert!(registry.contains("raydium-clmm-custom"));
+        assert!(registry.contains("raydium-clmm-pool-state"));
+        assert!(registry.contains("raydium-clmm-amm-config"));
 
         assert!(registry.contains("raydium-amm-pool-state"));
         assert!(registry.contains("raydium-amm-fees"));
         assert!(registry.contains("raydium-amm-swap-stats"));
-        assert!(registry.contains("raydium-amm-custom"));
 
-        assert!(registry.contains("meteora-dlmm-sol-usdc"));
-        assert!(registry.contains("meteora-dlmm-usdt-sol"));
+        assert!(registry.contains("raydium-cpmm-pool-state"));
+        assert!(registry.contains("raydium-cpmm-amm-config"));
+
+        assert!(registry.contains("meteora-dlmm-pool-state"));
+        assert!(registry.contains("meteora-damm-v2-pool-state"));
+        assert!(registry.contains("meteora-damm-v2-pool-fees"));
 
         assert!(registry.contains("kamino-reserve-state"));
         assert!(registry.contains("kamino-reserve-config"));
@@ -660,17 +999,8 @@ mod tests {
         assert!(registry.contains("kamino-liquidity-strategy-rewards"));
         assert!(registry.contains("kamino-liquidity-strategy-guards"));
 
-        assert!(registry.contains("drift-perp-market"));
-        assert!(registry.contains("drift-spot-market"));
-        assert!(registry.contains("drift-user-state"));
-        assert!(registry.contains("drift-global-state"));
-
-        assert!(registry.contains("whirlpool-sol-usdc"));
-        assert!(registry.contains("whirlpool-sol-usdt"));
-        assert!(registry.contains("whirlpool-msol-sol"));
-        assert!(registry.contains("whirlpool-orca-usdc"));
-        assert!(registry.contains("whirlpool-popcat-sol"));
-        assert!(registry.contains("whirlpool-custom"));
+        assert!(registry.contains("whirlpool-pool-state"));
+        assert!(registry.contains("whirlpools-config"));
 
         assert!(registry.contains("spl-token-account-balance"));
         assert!(registry.contains("spl-token-mint-supply"));
@@ -681,10 +1011,64 @@ mod tests {
         assert!(registry.contains("pump-amm-pool-state"));
         assert!(registry.contains("pump-amm-canonical-pool"));
         assert!(registry.contains("pump-amm-global-config"));
+        assert!(registry.contains("goonfi-price"));
+        assert!(
+            !registry.contains("goonfi-freshness"),
+            "the quote stays current by keep-alive"
+        );
+        assert!(registry.contains("goonfi-reference-band"));
+        assert!(registry.contains("goonfi-size-impact"));
+        assert!(registry.contains("goonfi-vault-balance"));
+
+        assert!(registry.contains("humidifi-price"));
+        assert!(
+            !registry.contains("humidifi-freshness"),
+            "keep-alive republishes the HumidiFi quote"
+        );
+        assert!(registry.contains("humidifi-spread"));
+        assert!(registry.contains("humidifi-vault-balance"));
+        assert!(registry.contains("solfi-price"));
+        assert!(
+            !registry.contains("solfi-freshness"),
+            "the oracle stays current by keep-alive"
+        );
+        assert!(registry.contains("solfi-size-impact"));
+        assert!(registry.contains("solfi-swap-pressure"));
+        assert!(registry.contains("solfi-vault-balance"));
+
+        assert!(registry.contains("bisonfi-fair-value"));
+        assert!(registry.contains("bisonfi-depth"));
+        assert!(registry.contains("bisonfi-spread"));
+        assert!(
+            !registry.contains("bisonfi-freshness"),
+            "the quote stays fresh by keep-alive"
+        );
+
+        for template_id in ["bisonfi-fair-value", "bisonfi-depth", "bisonfi-spread"] {
+            let template = registry.get(template_id).expect("BisonFi template");
+            assert_eq!(
+                template.address,
+                AccountAddress::Pubkey(String::new()),
+                "BisonFi account addresses are supplied by the caller"
+            );
+            let imported: Vec<&str> = template
+                .keep_alive
+                .iter()
+                .map(|import| import.template.as_str())
+                .collect();
+            assert_eq!(
+                imported,
+                ["bisonfi-quote-publication", "bisonfi-market-tick"],
+                "every BisonFi template keeps its quote and the market tick alive"
+            );
+        }
 
         assert!(registry.contains("phoenix-market-move"));
         assert!(registry.contains("phoenix-oracle-price"));
         assert!(registry.contains("phoenix-trader-collateral"));
+
+        assert!(registry.contains("openbook-v2-market-custom"));
+        assert!(registry.contains("openbook-v2-open-orders"));
     }
 
     #[test]
@@ -732,6 +1116,225 @@ templates:
             )
             .expect_err("a write beyond the loaded account must be rejected");
         assert!(error.contains("exceeds the 15 byte account"), "{error}");
+    }
+
+    const KEEP_ALIVE_OVERRIDES: &str = r#"
+protocol: Example
+version: v1
+account_type: State
+raw_layout: true
+keep_alive:
+  - template: example-fresh
+    address: { type: override }
+    values: { slot: $slot, ms: $unix_ms }
+templates:
+  - id: example-price
+    name: Price
+    description: Example price
+    address: { type: pubkey }
+    properties:
+      - { path: price, offset: 0, encoding: u64, description: Price }
+  - id: example-vault
+    name: Vault
+    description: Example vault
+    keep_alive:
+      - template: example-fresh
+        address: { type: input, value: oracle }
+        values: { slot: $slot }
+    address: { type: pubkey }
+    properties:
+      - { path: balance, offset: 0, encoding: u64, description: Balance }
+      - { path: oracle, type: input, value_type: pubkey, description: The market's oracle }
+"#;
+
+    const KEEP_ALIVE: &str = r#"
+protocol: Example
+version: v1
+raw_layout: true
+templates:
+  - id: example-fresh
+    name: Fresh quote
+    description: What the maker republishes
+    address: { type: pubkey }
+    properties:
+      - { path: slot, offset: 8, encoding: u64, description: Published slot }
+      - { path: ms, offset: 16, encoding: u64, description: Published time }
+"#;
+
+    fn keep_alive_registry(overrides: &str) -> TemplateRegistry {
+        let mut registry = TemplateRegistry::default();
+        registry.load_raw_layout_overrides(overrides, "example");
+        registry.load_keep_alive(None, KEEP_ALIVE, "example");
+        registry
+    }
+
+    #[test]
+    fn keep_alive_templates_are_applied_but_never_listed() {
+        let registry = keep_alive_registry(KEEP_ALIVE_OVERRIDES);
+        registry.check_keep_alive_imports().unwrap();
+
+        assert!(
+            registry.get("example-fresh").is_some(),
+            "overrides find it to apply it"
+        );
+        assert_eq!(registry.count(), 2, "users never pick it");
+        assert!(!registry.contains("example-fresh"));
+        assert!(registry.all().iter().all(|t| t.id != "example-fresh"));
+        assert!(
+            registry
+                .by_protocol("Example")
+                .iter()
+                .all(|t| t.id != "example-fresh")
+        );
+    }
+
+    #[test]
+    fn a_keep_alive_input_is_never_written() {
+        let registry = keep_alive_registry(KEEP_ALIVE_OVERRIDES);
+        let instance = OverrideInstance::new(
+            "example-vault".to_string(),
+            0,
+            surfpool_types::AccountAddress::Pubkey("11111111111111111111111111111111".to_string()),
+        )
+        .with_values(HashMap::from([
+            ("balance".to_string(), serde_json::json!(1)),
+            (
+                "oracle".to_string(),
+                serde_json::json!("11111111111111111111111111111111"),
+            ),
+        ]));
+        let (values, _, _) = account_data_values(&instance, registry.get("example-vault"));
+        assert_eq!(values.keys().collect::<Vec<_>>(), ["balance"]);
+    }
+
+    #[test]
+    fn a_keep_alive_pda_seed_is_never_written() {
+        let registry = keep_alive_registry(&KEEP_ALIVE_OVERRIDES.replace(
+            "address: { type: input, value: oracle }",
+            "address: { type: pda, program_id: \"11111111111111111111111111111111\", seeds: [{ type: property_ref, value: oracle }] }",
+        ));
+        registry.check_keep_alive_imports().unwrap();
+        let instance = OverrideInstance::new(
+            "example-vault".to_string(),
+            0,
+            surfpool_types::AccountAddress::Pubkey("11111111111111111111111111111111".to_string()),
+        )
+        .with_values(HashMap::from([
+            ("balance".to_string(), serde_json::json!(1)),
+            (
+                "oracle".to_string(),
+                serde_json::json!("11111111111111111111111111111111"),
+            ),
+        ]));
+        let (values, _, _) = account_data_values(&instance, registry.get("example-vault"));
+        assert_eq!(values.keys().collect::<Vec<_>>(), ["balance"]);
+    }
+
+    #[test]
+    fn a_keep_alive_pda_seed_that_is_a_field_is_still_written() {
+        let registry = keep_alive_registry(&KEEP_ALIVE_OVERRIDES.replace(
+            "address: { type: input, value: oracle }",
+            "address: { type: pda, program_id: \"11111111111111111111111111111111\", seeds: [{ type: property_ref, value: balance }] }",
+        ));
+        registry.check_keep_alive_imports().unwrap();
+        let instance = OverrideInstance::new(
+            "example-vault".to_string(),
+            0,
+            surfpool_types::AccountAddress::Pubkey("11111111111111111111111111111111".to_string()),
+        )
+        .with_values(HashMap::from([(
+            "balance".to_string(),
+            serde_json::json!(1),
+        )]));
+        let (values, _, _) = account_data_values(&instance, registry.get("example-vault"));
+        assert_eq!(values.keys().collect::<Vec<_>>(), ["balance"]);
+    }
+
+    #[test]
+    fn imports_the_registry_cannot_apply_are_refused() {
+        let refused = |overrides: String, expected: &str| {
+            let error = keep_alive_registry(&overrides)
+                .check_keep_alive_imports()
+                .expect_err(&overrides);
+            assert!(error.contains(expected), "{error}");
+        };
+        refused(
+            KEEP_ALIVE_OVERRIDES.replace(
+                "template: example-fresh\n    address",
+                "template: nowhere\n    address",
+            ),
+            "failed to import keep-alive 'nowhere': no keep-alive file defines it",
+        );
+        refused(
+            KEEP_ALIVE_OVERRIDES.replace("values: { slot: $slot }", "values: { size: 1 }"),
+            "it has no property 'size'",
+        );
+        refused(
+            KEEP_ALIVE_OVERRIDES.replace("value: oracle }", "value: market }"),
+            "'market' is not a pubkey input of the template",
+        );
+        refused(
+            KEEP_ALIVE_OVERRIDES.replace("value_type: pubkey", "value_type: u64"),
+            "'oracle' is not a pubkey input of the template",
+        );
+        refused(
+            KEEP_ALIVE_OVERRIDES.replace("values: { slot: $slot }", "values: { slot: $later }"),
+            "unknown placeholder",
+        );
+    }
+
+    #[test]
+    fn a_placeholder_on_a_slot_encoded_field_is_refused() {
+        for encoding in [
+            "{ slot: { lead: 0 } }",
+            "{ slot_xor: { lead: 0, mask: 255 } }",
+        ] {
+            let mut registry = TemplateRegistry::default();
+            registry.load_raw_layout_overrides(KEEP_ALIVE_OVERRIDES, "example");
+            registry.load_keep_alive(
+                None,
+                &KEEP_ALIVE.replace(
+                    "{ path: slot, offset: 8, encoding: u64",
+                    &format!("{{ path: slot, offset: 8, encoding: {encoding}"),
+                ),
+                "example",
+            );
+            let error = registry.check_keep_alive_imports().unwrap_err();
+            assert!(
+                error.contains("'slot' is slot-encoded and already tracks the slot"),
+                "{encoding}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_keep_alive_files_are_refused() {
+        let refused = |file: String, expected: &str| {
+            let error = std::panic::catch_unwind(|| {
+                let mut registry = TemplateRegistry::default();
+                registry.load_raw_layout_overrides(KEEP_ALIVE_OVERRIDES, "example");
+                registry.load_keep_alive(None, &file, "example");
+            })
+            .expect_err(&file);
+            let message = error.downcast_ref::<String>().cloned().unwrap_or_default();
+            assert!(message.contains(expected), "{message}");
+        };
+        refused(
+            KEEP_ALIVE.replace("id: example-fresh", "id: example-price"),
+            "'example-price' is already an ID",
+        );
+        refused(
+            KEEP_ALIVE.replace(
+                "    address: { type: pubkey }",
+                "    keep_alive:\n      - { template: example-fresh, address: { type: override }, values: { slot: $slot } }\n    address: { type: pubkey }",
+            ),
+            "'example-fresh' is a keep-alive template and cannot import keep-alive",
+        );
+    }
+
+    #[test]
+    fn the_bundled_registry_resolves_every_keep_alive_import() {
+        TemplateRegistry::new().check_keep_alive_imports().unwrap();
     }
 
     #[test]
@@ -919,14 +1522,34 @@ templates: []
         let pyth_templates = registry.by_protocol("Pyth");
         assert_eq!(pyth_templates.len(), 1, "Should have 1 Pyth template");
 
+        let chainlink_templates = registry.by_protocol("Chainlink");
+        assert_eq!(
+            chainlink_templates.len(),
+            1,
+            "Should have 1 Chainlink template"
+        );
+
         let jupiter_templates = registry.by_protocol("Jupiter");
         assert_eq!(jupiter_templates.len(), 1, "Should have 1 Jupiter template");
 
         let raydium_templates = registry.by_protocol("Raydium");
         assert_eq!(
             raydium_templates.len(),
-            5,
-            "Should have 5 Raydium templates (1 CLMM + 4 AMM v4)"
+            8,
+            "Should have 8 Raydium templates (3 CLMM + 3 AMM v4 + 2 CPMM)"
+        );
+
+        assert_eq!(
+            registry.by_protocol("GoonFi").len(),
+            4,
+            "Should have 4 GoonFi templates (price, band, size impact, vault)"
+        );
+
+        let meteora_templates = registry.by_protocol("Meteora");
+        assert_eq!(
+            meteora_templates.len(),
+            3,
+            "Should have 3 Meteora templates (1 DLMM + 2 DAMM v2)"
         );
 
         let kamino_templates = registry.by_protocol("kamino");
@@ -997,8 +1620,8 @@ templates: []
         let whirlpool_templates = registry.by_protocol("Whirlpool");
         assert_eq!(
             whirlpool_templates.len(),
-            6,
-            "Should have 6 Whirlpool templates"
+            2,
+            "Should have 2 Whirlpool templates (whirlpool-pool-state, whirlpools-config)"
         );
 
         let pump_templates = registry.by_protocol("Pump");
@@ -1011,11 +1634,33 @@ templates: []
             "Should have 3 PumpSwap templates"
         );
 
+        assert_eq!(
+            registry.by_protocol("HumidiFi").len(),
+            3,
+            "Should have 3 HumidiFi templates"
+        );
+
         let phoenix_templates = registry.by_protocol("Phoenix Eternal");
         assert_eq!(
             phoenix_templates.len(),
             19,
             "Should have 19 Phoenix Eternal templates"
+        );
+
+        let openbook_templates = registry.by_protocol("OpenBook");
+        assert_eq!(
+            openbook_templates.len(),
+            2,
+            "Should have 2 OpenBook v2 templates (custom market + open orders)"
+        );
+        let openbook_accounts: BTreeSet<&str> = openbook_templates
+            .iter()
+            .map(|t| t.account_type.as_str())
+            .collect();
+        assert_eq!(
+            openbook_accounts,
+            BTreeSet::from(["Market", "OpenOrdersAccount"]),
+            "OpenBook v2 templates cover the Market and OpenOrdersAccount accounts"
         );
     }
 
@@ -1026,8 +1671,8 @@ templates: []
         let oracle_templates = registry.by_tags(&[vec!["oracle".to_string()]].concat());
         assert_eq!(
             oracle_templates.len(),
-            4,
-            "Should find 4 oracle templates (Pyth + 3 Kamino Scope)"
+            7,
+            "Should find 7 oracle templates (Pyth + Chainlink + 3 Kamino Scope + 1 GoonFi + 1 SolFi)"
         );
 
         let rewards_templates = registry.by_tags(&[vec!["rewards".to_string()]].concat());
@@ -1053,6 +1698,38 @@ templates: []
     }
 
     #[test]
+    fn test_clock_sensitive_tag_marks_pyth_and_every_phoenix_and_openbook_template() {
+        let registry = TemplateRegistry::new();
+        let tagged: Vec<&str> = registry
+            .by_tags(&["clock-sensitive".to_string()])
+            .iter()
+            .map(|template| template.id.as_str())
+            .collect();
+
+        let phoenix = registry.by_protocol("Phoenix Eternal");
+        assert!(
+            !phoenix.is_empty(),
+            "the Phoenix Eternal templates are registered"
+        );
+        let openbook = registry.by_protocol("OpenBook");
+        assert!(
+            !openbook.is_empty(),
+            "the OpenBook v2 templates are registered"
+        );
+        for template in std::iter::once("pyth-price-feed-v2").chain(
+            phoenix
+                .iter()
+                .chain(openbook.iter())
+                .map(|template| template.id.as_str()),
+        ) {
+            assert!(
+                tagged.contains(&template),
+                "{template} must be clock-sensitive"
+            );
+        }
+    }
+
+    #[test]
     fn test_jupiter_idl_has_token_ledger_account() {
         let registry = TemplateRegistry::new();
         let jupiter_template = registry.get("jupiter-token-ledger-override").unwrap();
@@ -1072,10 +1749,10 @@ templates: []
 
         assert!(ids.contains(&"raydium-clmm-custom".to_string()));
         assert!(ids.contains(&"raydium-amm-pool-state".to_string()));
-        assert!(ids.contains(&"raydium-amm-custom".to_string()));
         assert!(ids.contains(&"jupiter-token-ledger-override".to_string()));
         assert!(ids.contains(&"pyth-price-feed-v2".to_string()));
-        assert!(ids.contains(&"meteora-dlmm-sol-usdc".to_string()));
+        assert!(ids.contains(&"chainlink-data-feed".to_string()));
+        assert!(ids.contains(&"meteora-dlmm-pool-state".to_string()));
         assert!(ids.contains(&"kamino-reserve-state".to_string()));
         assert!(ids.contains(&"kamino-reserve-config".to_string()));
         assert!(ids.contains(&"kamino-obligation-health".to_string()));
@@ -1084,13 +1761,10 @@ templates: []
         assert!(ids.contains(&"kamino-lending-market-risk".to_string()));
         assert!(ids.contains(&"kamino-scope-price".to_string()));
         assert!(ids.contains(&"kamino-farms-user-rewards".to_string()));
-        assert!(ids.contains(&"drift-perp-market".to_string()));
-        assert!(ids.contains(&"whirlpool-sol-usdc".to_string()));
-        assert!(ids.contains(&"whirlpool-sol-usdt".to_string()));
-        assert!(ids.contains(&"whirlpool-msol-sol".to_string()));
-        assert!(ids.contains(&"whirlpool-orca-usdc".to_string()));
-        assert!(ids.contains(&"whirlpool-popcat-sol".to_string()));
-        assert!(ids.contains(&"whirlpool-custom".to_string()));
+        assert!(ids.contains(&"whirlpool-pool-state".to_string()));
+        assert!(ids.contains(&"whirlpools-config".to_string()));
+        assert!(ids.contains(&"openbook-v2-market-custom".to_string()));
+        assert!(ids.contains(&"openbook-v2-open-orders".to_string()));
     }
 
     #[test]
@@ -1148,77 +1822,46 @@ templates: []
     }
 
     #[test]
-    fn test_raydium_amm_v4_has_only_openbook_market_options() {
+    fn bundled_idl_discriminators_are_unique_and_empty_only_for_raydium_amm_v4() {
+        use std::collections::{BTreeMap, HashSet};
+
+        use anchor_lang_idl::types::Idl;
+
         let registry = TemplateRegistry::new();
+        let mut idls: BTreeMap<String, &Idl> = BTreeMap::new();
+        for idl in registry.templates.values().filter_map(|t| t.idl.as_ref()) {
+            idls.entry(idl.address.clone()).or_insert(idl);
+        }
+        assert!(
+            idls.len() > 10,
+            "expected every bundled protocol IDL to be registered"
+        );
 
-        // Test the raydium-amm-custom template which uses openbook_market constant_ref
-        let raydium_v4_template = registry
-            .get("raydium-amm-custom")
-            .expect("Raydium AMM v4 custom template should exist");
-
-        // Print ALL constants in this template to debug
-        println!("Constants in raydium-amm-custom template:");
-        for (name, constant) in &raydium_v4_template.constants {
-            println!("  - {}: {} options", name, constant.options.len());
-            for (i, opt) in constant.options.iter().take(3).enumerate() {
-                println!("      {}: id={}, value={}", i, opt.id, opt.value);
+        for (address, idl) in idls {
+            let mut seen = HashSet::new();
+            for account in &idl.accounts {
+                assert!(
+                    account.discriminator.is_empty() || seen.insert(account.discriminator.clone()),
+                    "IDL {address}: account {} repeats discriminator {:?}",
+                    account.name,
+                    account.discriminator
+                );
+                if address == "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8" {
+                    assert!(
+                        account.discriminator.is_empty(),
+                        "Raydium AMM v4 account {} must declare no discriminator",
+                        account.name
+                    );
+                } else {
+                    assert_eq!(
+                        account.discriminator.len(),
+                        8,
+                        "IDL {address}: account {} must carry an 8-byte Anchor discriminator",
+                        account.name
+                    );
+                }
             }
         }
-
-        // Check that openbook_market constant exists
-        let openbook_market_constant = raydium_v4_template
-            .constants
-            .get("openbook_market")
-            .expect("openbook_market constant should exist");
-
-        println!(
-            "\nopenbook_market has {} options",
-            openbook_market_constant.options.len()
-        );
-
-        // Print first 5 options to debug
-        for (i, opt) in openbook_market_constant.options.iter().take(5).enumerate() {
-            println!(
-                "  Option {}: id={}, label={}, value={}",
-                i, opt.id, opt.label, opt.value
-            );
-        }
-
-        // Should have around 100 OpenBook markets (not thousands of tokens)
-        assert!(
-            openbook_market_constant.options.len() <= 200,
-            "openbook_market should have only market options, not verified tokens. Got {} options",
-            openbook_market_constant.options.len()
-        );
-
-        // Should NOT contain token symbols like "sol" or "usdc" as IDs
-        // Market IDs should be like "sol-usdc" or "ray-sol"
-        let has_standalone_sol = openbook_market_constant
-            .options
-            .iter()
-            .any(|o| o.id == "sol");
-        assert!(
-            !has_standalone_sol,
-            "openbook_market should NOT have standalone 'sol' option (that's a token, not a market)"
-        );
-
-        // Should have market pair IDs like "sol-usdc"
-        let has_sol_usdc_market = openbook_market_constant
-            .options
-            .iter()
-            .any(|o| o.id == "sol-usdc" || o.id.contains("-usdc") || o.id.contains("-sol"));
-        assert!(
-            has_sol_usdc_market,
-            "openbook_market should have market pair IDs like 'sol-usdc'"
-        );
-
-        // Also make sure raydium-amm-custom does NOT have token_mint constant
-        // (that's for CLMM v3, not AMM v4)
-        let has_token_mint = raydium_v4_template.constants.contains_key("token_mint");
-        assert!(
-            !has_token_mint,
-            "AMM v4 template should NOT have token_mint constant (that's for CLMM v3)"
-        );
     }
 
     #[test]
@@ -1295,6 +1938,55 @@ templates: []
             direct_pda, expected_address,
             "Direct PDA derivation should match expected SOL/USD address"
         );
+    }
+
+    #[test]
+    fn test_chainlink_data_feed_writes_the_round_the_sdk_reads() {
+        let registry = TemplateRegistry::new();
+        let template = registry.get("chainlink-data-feed").unwrap();
+        assert_eq!(
+            template.idl().address,
+            "HEvSKofvBgfaexv23kMabbYqxasxU3mQ4ibBMEmJWHny"
+        );
+        assert_eq!(
+            template.address,
+            AccountAddress::Pubkey(String::new()),
+            "the feed must be chosen by the caller"
+        );
+
+        // chainlink_solana::v2::read_feed_v2 reads one 48-byte round after the 8-byte
+        // discriminator and the 192-byte header: slot at 200, timestamp at 208, answer at 216.
+        // The forged data below starts after the discriminator, so its offsets are 8 lower.
+        let header = vec![0xAB; 192];
+        let values = HashMap::from([
+            ("live.slot".to_string(), serde_json::json!(312_000_000u64)),
+            (
+                "live.timestamp".to_string(),
+                serde_json::json!(1_761_630_000u32),
+            ),
+            (
+                "live.answer".to_string(),
+                serde_json::json!("12500000000000000000"),
+            ),
+        ]);
+        let forged = crate::surfnet::svm::SurfnetSvm::get_forged_idl_type_data(
+            &[header.clone(), vec![0; 48]].concat(),
+            template.idl(),
+            "Transmissions",
+            &values,
+        )
+        .unwrap();
+
+        assert_eq!(forged.len(), 240);
+        assert_eq!(&forged[..192], header.as_slice(), "header bytes changed");
+        assert_eq!(&forged[192..200], &312_000_000u64.to_le_bytes());
+        assert_eq!(&forged[200..204], &1_761_630_000u32.to_le_bytes());
+        assert_eq!(&forged[204..208], &[0; 4]);
+        assert_eq!(
+            &forged[208..224],
+            &12_500_000_000_000_000_000i128.to_le_bytes()
+        );
+        assert_eq!(&forged[224..240], &[0; 16]);
     }
 
     #[test]
@@ -1597,6 +2289,54 @@ templates: []
         );
     }
 
+    /// OpenBook v2 markets are permissionless, so a pair has many: both templates take the account
+    /// from the caller, and the market template offers the oracle staleness window.
+    #[test]
+    fn test_openbook_v2_templates_take_the_account_from_the_caller() {
+        let registry = TemplateRegistry::new();
+
+        for (id, account_type) in [
+            ("openbook-v2-market-custom", "Market"),
+            ("openbook-v2-open-orders", "OpenOrdersAccount"),
+        ] {
+            let template = registry
+                .get(id)
+                .unwrap_or_else(|| panic!("template {} should exist", id));
+            assert_eq!(
+                template.account_type, account_type,
+                "{} should target a {}",
+                id, account_type
+            );
+            assert_eq!(
+                template.address,
+                AccountAddress::Pubkey(String::new()),
+                "{} should let the caller pick the account",
+                id
+            );
+        }
+
+        let market_paths: Vec<&str> = registry
+            .get("openbook-v2-market-custom")
+            .unwrap()
+            .properties
+            .iter()
+            .map(|p| p.path.as_str())
+            .collect();
+        assert_eq!(
+            market_paths,
+            [
+                "maker_fee",
+                "taker_fee",
+                "time_expiry",
+                "base_deposit_total",
+                "quote_deposit_total",
+                "fees_available",
+                "oracle_config.max_staleness_slots",
+            ],
+            "the market template's fields"
+        );
+    }
+
     /// These addresses are hardcoded facts about mainnet, so guard their shape and uniqueness.
     /// A liveness check would need network access.
     #[test]
@@ -1742,6 +2482,343 @@ templates: []
             missing.len(),
             described,
             missing.join("\n  ")
+        );
+    }
+
+    #[test]
+    fn test_every_goonfi_property_has_guidance() {
+        let registry = TemplateRegistry::new();
+        let mut checked = 0;
+        for id in [
+            "goonfi-price",
+            "goonfi-reference-band",
+            "goonfi-size-impact",
+            "goonfi-vault-balance",
+        ] {
+            let template = registry
+                .get(id)
+                .unwrap_or_else(|| panic!("missing GoonFi template {id}"));
+            assert!(template.raw_layout, "{id} must use a raw layout");
+            assert!(
+                template
+                    .llm_context
+                    .as_deref()
+                    .is_some_and(|context| context.lines().count() >= 6
+                        && context.contains("fetchBeforeUse")),
+                "{id} needs substantive LLM guidance"
+            );
+            for property in &template.properties {
+                assert!(
+                    property
+                        .description
+                        .as_deref()
+                        .is_some_and(|description| !description.trim().is_empty()),
+                    "{id}:{} needs a property description",
+                    property.path
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 28, "every shipped GoonFi property must be checked");
+    }
+
+    #[test]
+    fn goonfi_templates_require_caller_selected_accounts() {
+        let registry = TemplateRegistry::new();
+        for template_id in [
+            "goonfi-price",
+            "goonfi-reference-band",
+            "goonfi-size-impact",
+            "goonfi-vault-balance",
+        ] {
+            let template = registry.get(template_id).expect("GoonFi template");
+            assert_eq!(
+                template.address,
+                AccountAddress::Pubkey(String::new()),
+                "{template_id} must require an explicit target account"
+            );
+            assert!(
+                template.constants.is_empty(),
+                "{template_id} must not embed a backend account catalog"
+            );
+            assert!(
+                template.llm_context.as_deref().is_some_and(
+                    |context| context.contains("goonuddtQRrWqqn5nFyczVKaie28f3kDkHWkHtURSLE")
+                ),
+                "{template_id} must say how to find its account on the program"
+            );
+            let [import] = template.keep_alive.as_slice() else {
+                panic!("{template_id} must keep its market's oracle alive");
+            };
+            assert_eq!(import.template, "goonfi-quote-publication");
+            let expected = if template_id == "goonfi-price" {
+                surfpool_types::KeepAliveAddress::Override
+            } else {
+                surfpool_types::KeepAliveAddress::Input("oracle".to_string())
+            };
+            assert_eq!(
+                import.address, expected,
+                "{template_id} keeps alive the oracle it writes or the one it is given"
+            );
+        }
+    }
+
+    #[test]
+    fn test_every_humidifi_property_has_guidance() {
+        let registry = TemplateRegistry::new();
+        let mut checked = 0;
+        for id in [
+            "humidifi-price",
+            "humidifi-spread",
+            "humidifi-vault-balance",
+        ] {
+            let template = registry
+                .get(id)
+                .unwrap_or_else(|| panic!("missing HumidiFi template {id}"));
+            assert!(template.raw_layout, "{id} must use a raw layout");
+            assert!(
+                template
+                    .llm_context
+                    .as_deref()
+                    .is_some_and(|context| context.lines().count() >= 6
+                        && context.contains("fetchBeforeUse: true")),
+                "{id} needs substantive LLM guidance"
+            );
+            for property in &template.properties {
+                assert!(
+                    property
+                        .description
+                        .as_deref()
+                        .is_some_and(|description| !description.trim().is_empty()),
+                    "{id}:{} needs a property description",
+                    property.path
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(
+            checked, 7,
+            "every shipped HumidiFi property must be checked"
+        );
+    }
+
+    #[test]
+    fn humidifi_templates_require_caller_selected_accounts() {
+        let registry = TemplateRegistry::new();
+        for template_id in [
+            "humidifi-price",
+            "humidifi-spread",
+            "humidifi-vault-balance",
+        ] {
+            let template = registry.get(template_id).expect("HumidiFi template");
+            assert_eq!(
+                template.address,
+                AccountAddress::Pubkey(String::new()),
+                "{template_id} must require an explicit target account"
+            );
+            assert!(
+                template.constants.is_empty(),
+                "{template_id} must not embed a backend account catalog"
+            );
+            assert!(
+                template.llm_context.as_deref().is_some_and(
+                    |context| context.contains("9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp")
+                ),
+                "{template_id} must name the program its account belongs to"
+            );
+            let [import] = template.keep_alive.as_slice() else {
+                panic!("{template_id} must keep its market quoting");
+            };
+            assert_eq!(import.template, "humidifi-quote-publication");
+            let expected = if template_id == "humidifi-vault-balance" {
+                surfpool_types::KeepAliveAddress::Input("market".to_string())
+            } else {
+                surfpool_types::KeepAliveAddress::Override
+            };
+            assert_eq!(import.address, expected, "{template_id}");
+        }
+    }
+
+    #[test]
+    fn test_every_solfi_property_has_guidance() {
+        let registry = TemplateRegistry::new();
+        let mut checked = 0;
+        for id in [
+            "solfi-price",
+            "solfi-size-impact",
+            "solfi-swap-pressure",
+            "solfi-vault-balance",
+        ] {
+            let template = registry
+                .get(id)
+                .unwrap_or_else(|| panic!("missing SolFi template {id}"));
+            assert!(template.raw_layout, "{id} must use a raw layout");
+            assert!(
+                template
+                    .llm_context
+                    .as_deref()
+                    .is_some_and(|context| context.lines().count() >= 6),
+                "{id} needs substantive LLM guidance"
+            );
+            for property in &template.properties {
+                assert!(
+                    property
+                        .description
+                        .as_deref()
+                        .is_some_and(|description| !description.trim().is_empty()),
+                    "{id}:{} needs a property description",
+                    property.path
+                );
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 27, "every shipped SolFi property must be checked");
+    }
+
+    #[test]
+    fn solfi_templates_require_caller_selected_accounts() {
+        let registry = TemplateRegistry::new();
+        for template_id in [
+            "solfi-price",
+            "solfi-size-impact",
+            "solfi-swap-pressure",
+            "solfi-vault-balance",
+        ] {
+            let template = registry.get(template_id).expect("SolFi template");
+            assert_eq!(
+                template.address,
+                surfpool_types::AccountAddress::Pubkey(String::new()),
+                "{template_id} must require an explicit target account"
+            );
+            assert!(
+                template.constants.is_empty(),
+                "{template_id} must not embed a backend account catalog"
+            );
+            assert!(
+                template.llm_context.as_deref().is_some_and(
+                    |context| context.contains("SV2EYYJyRz2YhfXwXnhNAevDEui5Q6yrfyo13WtupPF")
+                ),
+                "{template_id} must explain how to discover its target account"
+            );
+            let [import] = template.keep_alive.as_slice() else {
+                panic!("{template_id} must keep its market's oracle alive");
+            };
+            assert_eq!(import.template, "solfi-oracle-publication");
+            let expected = if template_id == "solfi-price" {
+                surfpool_types::KeepAliveAddress::Override
+            } else {
+                surfpool_types::KeepAliveAddress::Input("oracle".to_string())
+            };
+            assert_eq!(
+                import.address, expected,
+                "{template_id} keeps alive the oracle it writes or the one it is given"
+            );
+        }
+    }
+
+    #[test]
+    fn meteora_templates_expose_the_economic_levers() {
+        let registry = TemplateRegistry::new();
+
+        let template = registry
+            .get("meteora-dlmm-pool-state")
+            .expect("meteora-dlmm-pool-state should exist");
+        assert_eq!(template.account_type, "LbPair");
+        assert!(
+            !template.properties.iter().any(|p| p.path == "bin_step"),
+            "bin_step must not be exposed as a property"
+        );
+        // A price shock writes the same bin id into both, so they must share a type.
+        for path in ["active_id", "v_parameters.index_reference"] {
+            assert!(
+                template.properties.iter().any(|p| p.path == path),
+                "{path} must be exposed as a property"
+            );
+            let resolved =
+                surfpool_types::resolve_idl_type(template.idl(), &template.account_type, path)
+                    .unwrap_or_else(|e| panic!("{path} should resolve: {e}"));
+            assert_eq!(*resolved, anchor_lang_idl::types::IdlType::I32);
+        }
+
+        let damm = registry
+            .get("meteora-damm-v2-pool-state")
+            .expect("meteora-damm-v2-pool-state should exist");
+        assert_eq!(damm.account_type, "Pool");
+
+        let damm_fees = registry
+            .get("meteora-damm-v2-pool-fees")
+            .expect("meteora-damm-v2-pool-fees should exist");
+        assert_eq!(damm_fees.account_type, "Pool");
+        let path = "pool_fees.base_fee.base_fee_info.data";
+        let resolved =
+            surfpool_types::resolve_idl_type(damm_fees.idl(), &damm_fees.account_type, path)
+                .unwrap_or_else(|e| panic!("{path} should resolve: {e}"));
+        assert_eq!(
+            *resolved,
+            anchor_lang_idl::types::IdlType::Array(
+                Box::new(anchor_lang_idl::types::IdlType::U8),
+                anchor_lang_idl::types::IdlArrayLen::Value(32),
+            )
+        );
+
+        for property in template
+            .properties
+            .iter()
+            .chain(&damm.properties)
+            .chain(&damm_fees.properties)
+        {
+            assert!(
+                property
+                    .label
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty()),
+                "{} has no label",
+                property.path
+            );
+            assert!(
+                property
+                    .description
+                    .as_deref()
+                    .is_some_and(|text| !text.trim().is_empty()),
+                "{} has no description",
+                property.path
+            );
+        }
+    }
+
+    #[test]
+    fn every_whirlpool_property_has_a_label_and_description() {
+        let registry = TemplateRegistry::new();
+        let mut missing = Vec::new();
+
+        for template in registry.by_protocol("Whirlpool") {
+            for property in &template.properties {
+                if property.label.is_none() {
+                    missing.push(format!("{}:{} missing label", template.id, property.path));
+                }
+                match property.description.as_deref() {
+                    Some(text) if !text.trim().is_empty() => {}
+                    _ => missing.push(format!(
+                        "{}:{} missing description",
+                        template.id, property.path
+                    )),
+                }
+            }
+        }
+
+        assert!(missing.is_empty(), "{}", missing.join("\n  "));
+    }
+
+    #[test]
+    fn whirlpools_config_address_is_the_singleton() {
+        let registry = TemplateRegistry::new();
+        let template = registry
+            .get("whirlpools-config")
+            .expect("whirlpools-config template should exist");
+        assert_eq!(template.account_type, "WhirlpoolsConfig");
+        assert_eq!(
+            template.address,
+            AccountAddress::Pubkey("2LecshUwdy9xi7meFgHtFJQNSKk4KdTrcpvaB56dP2NQ".to_string())
         );
     }
 }

@@ -1,17 +1,19 @@
 use std::{
     cmp::max,
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     ops::{
         Bound::{Excluded, Unbounded},
         RangeInclusive,
     },
     str::FromStr,
     sync::Arc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use agave_feature_set::FeatureSet;
-use anchor_lang_idl::types::{IdlDefinedFields, IdlGenericArg, IdlType, IdlTypeDef, IdlTypeDefTy};
+use anchor_lang_idl::types::{
+    IdlAccount, IdlDefinedFields, IdlGenericArg, IdlType, IdlTypeDef, IdlTypeDefTy,
+};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use chrono::Utc;
 use convert_case::Casing;
@@ -72,7 +74,7 @@ use spl_token_2022_interface::extension::{
 };
 use surfpool_types::{
     AccountChange, AccountProfileState, AccountSnapshot, DEFAULT_PROFILING_MAP_CAPACITY,
-    DEFAULT_SLOT_TIME_MS, ExportSnapshotConfig, ExportSnapshotScope, FifoMap, Idl,
+    DEFAULT_SLOT_TIME_MS, ExportSnapshotConfig, ExportSnapshotScope, FifoMap, Idl, KeepAliveClock,
     OverrideInstance, ProfileResult, RpcProfileDepth, RpcProfileResultConfig,
     RunbookExecutionStatusReport, SimnetEvent, SimnetEventsTx, StartupError, SurfnetStartupStatus,
     SurfnetStartupTask, SvmFeatureConfig, TransactionConfirmationStatus, TransactionStatusEvent,
@@ -86,10 +88,7 @@ use txtx_addon_kit::{
     types::types::{AddonJsonConverter, Value},
 };
 use txtx_addon_network_svm::codec::idl::borsh_encode_value_to_idl_type;
-use txtx_addon_network_svm_types::idl::{
-    parse_bytes_to_value_with_expected_idl_type_def_ty,
-    parse_bytes_to_value_with_expected_idl_type_def_ty_with_leftover_bytes,
-};
+use txtx_addon_network_svm_types::idl::parse_bytes_to_value_with_expected_idl_type_def_ty_with_leftover_bytes;
 use uuid::Uuid;
 
 use super::{
@@ -101,16 +100,17 @@ use super::{
 };
 use crate::{
     error::{AirdropError, SurfpoolError, SurfpoolResult},
-    helpers::time_travel::clock_for_slot,
+    helpers::time_travel::{clock_for_slot, timestamp_seconds},
     rpc::utils::convert_transaction_metadata_from_canonical,
     scenarios::{
         TemplateRegistry, account_data_values,
+        keep_alive::{KeepAliveBinding, KeepAliveSource},
         protocols::phoenix_eternal::v1::state_builder::{
             prepare_phoenix_override, write_all_or_none,
         },
         template_registry,
     },
-    storage::{OverlayStorage, Storage, StorageBackend},
+    storage::{OverlayStorage, ProfileFifoMap, Storage, StorageBackend},
     surfnet::{
         BlockSubscriptionData, LogsSubscriptionData, locker::is_supported_token_program,
         surfnet_lite_svm::SurfnetLiteSvm,
@@ -173,6 +173,12 @@ pub(crate) enum AccountUpdatePolicy {
     HydrateIfAbsent,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HydrationMode {
+    BestEffort,
+    StrictSnapshot,
+}
+
 impl AccountUpdatePolicy {
     /// Converts account provenance into the non-authoritative policy used when
     /// a result needs to be materialized in LiteSVM.
@@ -180,6 +186,80 @@ impl AccountUpdatePolicy {
         match source {
             AccountSource::Database | AccountSource::Remote => Some(Self::HydrateIfAbsent),
             AccountSource::Svm | AccountSource::Generated => None,
+        }
+    }
+}
+
+/// Decodes `body` as `account_type`'s IDL-declared shape, returning the leftover bytes.
+fn decode_account_body<'a>(
+    account_type: &IdlTypeDef,
+    idl_types: &Vec<IdlTypeDef>,
+    body: &'a [u8],
+) -> Result<(Value, &'a [u8]), String> {
+    let empty_generics = vec![];
+    let generics = if account_type.generics.is_empty() {
+        &empty_generics
+    } else {
+        &account_type.generics
+    };
+    parse_bytes_to_value_with_expected_idl_type_def_ty_with_leftover_bytes(
+        body,
+        &account_type.ty,
+        idl_types,
+        &vec![],
+        generics,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// The longest matching discriminator wins. A type with an empty discriminator matches only
+/// when its body fills the account exactly.
+fn resolve_idl_account_for_data<'a>(idl: &'a Idl, data: &[u8]) -> Result<&'a IdlAccount, String> {
+    let (discriminated, undiscriminated): (Vec<&IdlAccount>, Vec<&IdlAccount>) = idl
+        .accounts
+        .iter()
+        .partition(|account| !account.discriminator.is_empty());
+
+    let mut candidates: Vec<&IdlAccount> = discriminated
+        .into_iter()
+        .filter(|account| data.starts_with(&account.discriminator))
+        .collect();
+    if candidates.is_empty() {
+        candidates = undiscriminated
+            .into_iter()
+            .filter(|account| {
+                idl.types
+                    .iter()
+                    .find(|t| t.name == account.name)
+                    .is_some_and(|account_type| {
+                        decode_account_body(account_type, &idl.types, data)
+                            .is_ok_and(|(_, leftover)| leftover.is_empty())
+                    })
+            })
+            .collect();
+    }
+
+    let Some(max_len) = candidates.iter().map(|a| a.discriminator.len()).max() else {
+        return Err(
+            "it matches no account type declared by the owner program's IDL, by discriminator or, for types without one, by exact size"
+                .to_string(),
+        );
+    };
+    let winners: Vec<&IdlAccount> = candidates
+        .into_iter()
+        .filter(|account| account.discriminator.len() == max_len)
+        .collect();
+
+    match winners.as_slice() {
+        [only] => Ok(only),
+        _ => {
+            let names: Vec<&str> = winners.iter().map(|a| a.name.as_str()).collect();
+            Err(format!(
+                "its bytes match {} account types declared by the owner program's IDL ({}), \
+                 so the type is ambiguous",
+                winners.len(),
+                names.join(", "),
+            ))
         }
     }
 }
@@ -454,6 +534,13 @@ impl ReadSlot {
 #[allow(deprecated)]
 use solana_sysvar::recent_blockhashes::MAX_ENTRIES;
 
+/// Largest snapshot body [`SurfnetSvm::fetch_snapshot_from_url`] will download.
+const MAX_SNAPSHOT_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
+/// Time allowed to establish a connection to a snapshot URL.
+const SNAPSHOT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time allowed for a whole snapshot download, from request to last byte.
+const SNAPSHOT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
 #[allow(deprecated)]
 pub const MAX_RECENT_BLOCKHASHES_STANDARD: usize = MAX_ENTRIES;
 
@@ -511,6 +598,8 @@ pub struct SurfnetSvm {
     /// Keeping this next to `transactions` lets readers atomically distinguish a genuinely
     /// unknown signature from one that is waiting in the runloop queue.
     pending_transaction_signatures: HashMap<Signature, usize>,
+    /// Sum of the counts in `pending_transaction_signatures`.
+    pending_transaction_count: usize,
     pub jito_bundles: Box<dyn Storage<String, Vec<String>>>,
     pub transactions_queued_for_confirmation: VecDeque<(
         VersionedTransaction,
@@ -542,6 +631,9 @@ pub struct SurfnetSvm {
     pub logs_subscriptions: Vec<LogsSubscriptionData>,
     pub block_subscriptions: Vec<BlockSubscriptionData>,
     pub snapshot_subscriptions: Vec<super::SnapshotSubscriptionData>,
+    /// Signalled after subscription notifications are sent, so WebSocket tasks can wait for
+    /// them instead of polling their channels.
+    pub(crate) subscription_wake: Arc<tokio::sync::Notify>,
     pub updated_at: u64,
     pub slot_time: u64,
     pub start_time: SystemTime,
@@ -597,6 +689,9 @@ pub struct SurfnetSvm {
     pub streamed_accounts: Box<dyn Storage<String, bool>>,
     pub recent_blockhashes: VecDeque<(SyntheticBlockhash, i64)>,
     pub scheduled_overrides: Box<dyn Storage<u64, Vec<OverrideInstance>>>,
+    /// The accounts keep-alive rewrites every slot, from the slot a scenario's override first
+    /// touched them. Kept in memory only, so a restart on a persistent database stops keep-alive.
+    pub keep_alive_bindings: BTreeSet<KeepAliveBinding>,
     /// Tracks accounts that should not be downloaded from the remote RPC.
     /// This includes accounts explicitly closed locally and accounts marked offline via cheatcodes.
     /// The key is the account pubkey as a string. If `include_owned_accounts` is true,
@@ -663,11 +758,14 @@ fn add_pubkey_to_index(
     key: String,
     pubkey_str: &str,
 ) -> SurfpoolResult<()> {
-    let mut accounts = index.get(&key).ok().flatten().unwrap_or_default();
-    if !accounts.iter().any(|pk| pk == pubkey_str) {
+    index.modify(key, &mut |accounts| {
+        let accounts = accounts.get_or_insert_with(Vec::new);
+        if accounts.iter().any(|pk| pk == pubkey_str) {
+            return false;
+        }
         accounts.push(pubkey_str.to_string());
-        index.store(key, accounts)?;
-    }
+        true
+    })?;
     Ok(())
 }
 
@@ -679,15 +777,16 @@ fn remove_pubkey_from_index(
     key: &str,
     pubkey_str: &str,
 ) -> SurfpoolResult<()> {
-    let key_owned = key.to_string();
-    if let Some(mut accounts) = index.get(&key_owned).ok().flatten() {
+    index.modify(key.to_string(), &mut |entry| {
+        let Some(accounts) = entry else {
+            return false;
+        };
         accounts.retain(|pk| pk != pubkey_str);
         if accounts.is_empty() {
-            index.take(&key_owned)?;
-        } else {
-            index.store(key_owned, accounts)?;
+            *entry = None;
         }
-    }
+        true
+    })?;
     Ok(())
 }
 
@@ -769,6 +868,21 @@ impl SurfnetSvm {
             .pending_transaction_signatures
             .entry(signature)
             .or_default() += 1;
+        self.pending_transaction_count += 1;
+    }
+
+    /// Marks `signature` pending and returns `true`, unless `max_pending`
+    /// transactions are already queued or executing.
+    pub(crate) fn try_mark_transaction_pending(
+        &mut self,
+        signature: Signature,
+        max_pending: usize,
+    ) -> bool {
+        if self.pending_transaction_count >= max_pending {
+            return false;
+        }
+        self.mark_transaction_pending(signature);
+        true
     }
 
     pub(crate) fn mark_transaction_complete(&mut self, signature: &Signature) {
@@ -777,6 +891,7 @@ impl SurfnetSvm {
         };
 
         *pending_count -= 1;
+        self.pending_transaction_count -= 1;
         if *pending_count == 0 {
             self.pending_transaction_signatures.remove(signature);
         }
@@ -856,6 +971,7 @@ impl SurfnetSvm {
             transactions: OverlayStorage::wrap(self.transactions.clone_box()),
             // Profiling sandboxes do not consume the live transaction command queue.
             pending_transaction_signatures: HashMap::new(),
+            pending_transaction_count: 0,
             jito_bundles: OverlayStorage::wrap(self.jito_bundles.clone_box()),
             profile_tag_map: OverlayStorage::wrap(self.profile_tag_map.clone_box()),
             simulated_transaction_profiles: OverlayStorage::wrap(
@@ -876,6 +992,7 @@ impl SurfnetSvm {
             registered_idls: OverlayStorage::wrap(self.registered_idls.clone_box()),
             streamed_accounts: OverlayStorage::wrap(self.streamed_accounts.clone_box()),
             scheduled_overrides: OverlayStorage::wrap(self.scheduled_overrides.clone_box()),
+            keep_alive_bindings: self.keep_alive_bindings.clone(),
 
             // Clone non-storage fields normally
             transactions_queued_for_confirmation: self.transactions_queued_for_confirmation.clone(),
@@ -901,6 +1018,7 @@ impl SurfnetSvm {
             logs_subscriptions: Vec::new(),
             block_subscriptions: Vec::new(),
             snapshot_subscriptions: Vec::new(),
+            subscription_wake: Arc::default(),
 
             updated_at: self.updated_at,
             slot_time: self.slot_time,
@@ -961,12 +1079,33 @@ impl SurfnetSvm {
 
     fn register_builtin_template_idls(&mut self) {
         let registry = TemplateRegistry::new();
-        for (_, template) in registry.templates.into_iter() {
+        let templates = registry.templates.into_values();
+        for template in templates.chain(registry.keep_alive_templates.into_values()) {
             // Templates for programs with no IDL have nothing to register; they write through
             // `raw_layout` instead.
-            if let Some(idl) = template.idl {
-                let _ = self.register_idl(idl, None);
+            let Some(idl) = template.idl else {
+                continue;
+            };
+            // Templates of one program share its IDL, and a persistent store keeps the IDLs of
+            // earlier starts. Skip the IDL when it is already the one every lookup resolves to
+            // now: the versions sharing the newest slot not after the current one.
+            let slot = self.latest_epoch_info.absolute_slot;
+            let versions = self
+                .registered_idls
+                .get(&Pubkey::from_str_const(&idl.address).to_string())
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            let mut effective = versions.iter().skip_while(|v| v.0 > slot).peekable();
+            let newest = effective.peek().map(|v| v.0);
+            if newest.is_some()
+                && effective
+                    .take_while(|v| Some(v.0) == newest)
+                    .all(|v| v.1 == idl)
+            {
+                continue;
             }
+            let _ = self.register_idl(idl, None);
         }
     }
 
@@ -1264,17 +1403,18 @@ impl SurfnetSvm {
             storage_backend.open_store("profile_tag_map")?;
         // Ensure max_profiles is at least 1 to avoid creating a zero-capacity FifoMap
         let max_profiles = max(1, config.max_profiles);
-        // Use FifoMap for both profile stores to maintain FIFO eviction behavior
-        // (when no on-disk DB is provided)
+        // Without an on-disk DB, both profile stores are FIFO maps capped at max_profiles.
+        // ProfileFifoMap behind an Arc lets profiling sandboxes share the map, and a
+        // copy-on-write keeps the cap.
         let simulated_transaction_profiles_db: Box<dyn Storage<String, KeyedProfileResult>> =
             storage_backend
                 .open_store_with_default("simulated_transaction_profiles", move || {
-                    Box::new(FifoMap::<String, KeyedProfileResult>::new(max_profiles))
+                    Box::new(Arc::new(ProfileFifoMap(FifoMap::new(max_profiles))))
                 })?;
         let executed_transaction_profiles_db: Box<dyn Storage<String, KeyedProfileResult>> =
             storage_backend
                 .open_store_with_default("executed_transaction_profiles", move || {
-                    Box::new(FifoMap::<String, KeyedProfileResult>::new(max_profiles))
+                    Box::new(Arc::new(ProfileFifoMap(FifoMap::new(max_profiles))))
                 })?;
         let epoch_schedule = Self::default_epoch_schedule();
         let epoch_info = Self::default_epoch_info(&epoch_schedule);
@@ -1308,6 +1448,7 @@ impl SurfnetSvm {
             blocks: blocks_db,
             transactions: transactions_db,
             pending_transaction_signatures: HashMap::new(),
+            pending_transaction_count: 0,
             jito_bundles: jito_bundles_db,
             perf_samples: VecDeque::new(),
             transactions_processed,
@@ -1327,6 +1468,7 @@ impl SurfnetSvm {
             logs_subscriptions: Vec::new(),
             block_subscriptions: Vec::new(),
             snapshot_subscriptions: Vec::new(),
+            subscription_wake: Arc::default(),
             updated_at,
             slot_time: config.slot_time,
             start_time: SystemTime::now(),
@@ -1361,6 +1503,7 @@ impl SurfnetSvm {
             streamed_accounts: streamed_accounts_db,
             recent_blockhashes: VecDeque::new(),
             scheduled_overrides: scheduled_overrides_db,
+            keep_alive_bindings: BTreeSet::new(),
             offline_accounts: offline_accounts_db,
             genesis_slot: default_genesis_slot,
             genesis_updated_at: updated_at,
@@ -2580,6 +2723,7 @@ impl SurfnetSvm {
         self.runbook_executions.clear();
         self.streamed_accounts.clear()?;
         self.scheduled_overrides.clear()?;
+        self.keep_alive_bindings.clear();
 
         let current_time = chrono::Utc::now().timestamp_millis() as u64;
         self.updated_at = current_time;
@@ -2969,14 +3113,37 @@ impl SurfnetSvm {
         account_update: GetAccountResult,
         policy: AccountUpdatePolicy,
     ) -> SurfpoolResult<()> {
+        self.apply_account_update_with_mode(account_update, policy, HydrationMode::BestEffort)
+    }
+
+    /// Snapshot hydration must surface installation failures and never synthesize ProgramData.
+    pub(crate) fn hydrate_snapshot_strict(
+        &mut self,
+        account_update: GetAccountResult,
+    ) -> SurfpoolResult<()> {
+        self.apply_account_update_with_mode(
+            account_update,
+            AccountUpdatePolicy::HydrateIfAbsent,
+            HydrationMode::StrictSnapshot,
+        )
+    }
+
+    fn apply_account_update_with_mode(
+        &mut self,
+        account_update: GetAccountResult,
+        policy: AccountUpdatePolicy,
+        mode: HydrationMode,
+    ) -> SurfpoolResult<()> {
         let account_update = self.account_update_for_policy(account_update, policy)?;
 
         match account_update {
             GetAccountResult::None(_) => {}
             GetAccountResult::FoundAccount(pubkey, account, source) => {
                 if source != AccountSource::Svm {
-                    self.apply_synthetic_programdata(&account)?;
-                    self.apply_account_component(pubkey, account, policy)?;
+                    if mode == HydrationMode::BestEffort {
+                        self.apply_synthetic_programdata(&account)?;
+                    }
+                    self.apply_account_component(pubkey, account, policy, mode)?;
                 }
             }
             GetAccountResult::FoundCoupledAccount(
@@ -2984,31 +3151,33 @@ impl SurfnetSvm {
                 CoupledAccount::ProgramData(_, None),
                 _,
             ) => {
-                self.apply_synthetic_programdata(&account)?;
-                self.apply_account_component(pubkey, account, policy)?;
+                if mode == HydrationMode::BestEffort {
+                    self.apply_synthetic_programdata(&account)?;
+                }
+                self.apply_account_component(pubkey, account, policy, mode)?;
             }
             GetAccountResult::FoundCoupledAccount(
                 (pubkey, account),
                 CoupledAccount::ProgramData(coupled_pubkey, Some(coupled_account)),
                 _,
             ) => {
-                self.apply_account_component(coupled_pubkey, coupled_account, policy)?;
-                self.apply_account_component(pubkey, account, policy)?;
+                self.apply_account_component(coupled_pubkey, coupled_account, policy, mode)?;
+                self.apply_account_component(pubkey, account, policy, mode)?;
             }
             GetAccountResult::FoundCoupledAccount(
                 (pubkey, account),
                 CoupledAccount::Mint(coupled_pubkey, Some(coupled_account)),
                 _,
             ) => {
-                self.apply_account_component(coupled_pubkey, coupled_account, policy)?;
-                self.apply_account_component(pubkey, account, policy)?;
+                self.apply_account_component(coupled_pubkey, coupled_account, policy, mode)?;
+                self.apply_account_component(pubkey, account, policy, mode)?;
             }
             GetAccountResult::FoundCoupledAccount(
                 (pubkey, account),
                 CoupledAccount::Mint(_, None),
                 _,
             ) => {
-                self.apply_account_component(pubkey, account, policy)?;
+                self.apply_account_component(pubkey, account, policy, mode)?;
             }
         }
 
@@ -3054,6 +3223,7 @@ impl SurfnetSvm {
         pubkey: Pubkey,
         account: Account,
         policy: AccountUpdatePolicy,
+        mode: HydrationMode,
     ) -> SurfpoolResult<()> {
         let account = if policy == AccountUpdatePolicy::HydrateIfAbsent {
             match self.inner.get_account_result(&pubkey)? {
@@ -3077,6 +3247,9 @@ impl SurfnetSvm {
         // returned to the caller, with the insertion failure emitted as an
         // event for observability.
         if let Err(error) = self.set_account(&pubkey, account) {
+            if mode == HydrationMode::StrictSnapshot {
+                return Err(error);
+            }
             let _ = self.simnet_events_tx.error(error.to_string());
         }
         Ok(())
@@ -3115,6 +3288,7 @@ impl SurfnetSvm {
                 rent_epoch: 0,
             },
             AccountUpdatePolicy::HydrateIfAbsent,
+            HydrationMode::BestEffort,
         )
     }
 
@@ -3148,8 +3322,8 @@ impl SurfnetSvm {
 
         let num_transactions = confirmed_signatures.len() as u64;
         let num_successful_transactions = num_transactions.saturating_sub(num_failed_transactions);
-        let block_time = (self.updated_at + self.block_time_lag()) as i64 / 1_000;
-        self.updated_at += self.slot_time;
+        let block_time = timestamp_seconds(self.updated_at.saturating_add(self.block_time_lag()));
+        self.updated_at = self.updated_at.saturating_add(self.slot_time);
 
         // Only store blocks that have transactions (sparse block storage)
         // Empty blocks can be reconstructed on-the-fly from their slot and the chain tip
@@ -3191,29 +3365,6 @@ impl SurfnetSvm {
         let total_transactions = self.latest_epoch_info.transaction_count.unwrap_or(0);
         self.latest_epoch_info.transaction_count = Some(total_transactions + num_transactions);
 
-        // Emit `slotsUpdatesNotification` events for the lifecycle transition
-        // we just completed:
-        //   * `Frozen`     – the slot that was just closed (`slot`) is now
-        //                    immutable; surface its execution stats.
-        // Surfpool's execution model has no gossip layer, so the
-        // `FirstShredReceived` / `Completed` / `Dead` variants documented by
-        // Solana are intentionally not produced here.
-        // Surfpool executes transactions sequentially in a single entry per
-        // block, unlike real Solana where a block can contain multiple entries
-        // (parallel execution batches). As a result `max_transactions_per_entry`
-        // equals the total transaction count for the slot.
-        const SURFPOOL_ENTRIES_PER_BLOCK: u64 = 1;
-        self.notify_slots_updates_subscribers(SlotUpdate::Frozen {
-            slot,
-            timestamp: slots_update_ts,
-            stats: SlotTransactionStats {
-                num_transaction_entries: SURFPOOL_ENTRIES_PER_BLOCK,
-                num_successful_transactions,
-                num_failed_transactions,
-                max_transactions_per_entry: num_transactions,
-            },
-        });
-
         // Agave writes SlotHistory and RecentBlockhashes as it freezes a block. Yellowstone
         // publishes a block only once it has seen them, along with the slot's Clock and SlotHashes.
         let mut slot_history = self.inner.get_sysvar::<SlotHistory>();
@@ -3243,6 +3394,31 @@ impl SurfnetSvm {
         self.geyser_events_tx
             .send(GeyserEvent::NotifyEntry(entry_info))
             .ok();
+
+        // The slot's last shred follows its last entry: a leader hands Geyser each entry before
+        // it shreds it. Completed carries no parent, as in Agave. Clients that send to the
+        // leader's TPU follow the leader schedule with this status. Agave announces
+        // `FirstShredReceived` only for shreds that arrive from other nodes, never for a slot the
+        // node leads itself, and Surfpool leads every slot. It never abandons one either, so
+        // `Dead` is not produced.
+        self.emit_slot_status(slot, None, GeyserSlotStatus::Completed, slots_update_ts);
+
+        // The slot is now immutable; surface its execution stats to `slotsUpdatesSubscribe`.
+        // Surfpool executes transactions sequentially in a single entry per
+        // block, unlike real Solana where a block can contain multiple entries
+        // (parallel execution batches). As a result `max_transactions_per_entry`
+        // equals the total transaction count for the slot.
+        const SURFPOOL_ENTRIES_PER_BLOCK: u64 = 1;
+        self.notify_slots_updates_subscribers(SlotUpdate::Frozen {
+            slot,
+            timestamp: slots_update_ts,
+            stats: SlotTransactionStats {
+                num_transaction_entries: SURFPOOL_ENTRIES_PER_BLOCK,
+                num_successful_transactions,
+                num_failed_transactions,
+                max_transactions_per_entry: num_transactions,
+            },
+        });
 
         // Notify geyser plugins of block metadata
         let block_metadata = GeyserBlockMetadata {
@@ -3278,11 +3454,11 @@ impl SurfnetSvm {
             .is_active(&agave_feature_set::alpenglow::id())
             && epoch_schedule.get_epoch(slot.saturating_sub(1)) != closed.epoch
         {
-            closed.epoch_start_timestamp = self.updated_at as i64 / 1_000;
+            closed.epoch_start_timestamp = timestamp_seconds(self.updated_at);
         }
         let clock = clock_for_slot(
             self.latest_epoch_info.absolute_slot,
-            self.updated_at as i64 / 1_000,
+            timestamp_seconds(self.updated_at),
             Some(&closed),
             &epoch_schedule,
         );
@@ -3330,28 +3506,70 @@ impl SurfnetSvm {
     /// 3. Optionally fetches fresh account data from remote if `fetch_before_use` is enabled
     /// 4. Applies the overrides to the account data
     /// 5. Updates the SVM state
+    /// 6. Applies keep-alive to every account in `keep_alive_bindings`
     pub async fn materialize_overrides(
         &mut self,
         remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
     ) -> SurfpoolResult<()> {
         let current_slot = self.latest_epoch_info.absolute_slot;
-
         self.materialize_overrides_for_slot(remote_ctx, current_slot)
             .await
     }
 
-    /// Materializes scheduled overrides for a specific slot
+    /// Applies keep-alive to every account in `keep_alive_bindings`, with the placeholders filled from
+    /// `slot` and its Clock time.
+    pub async fn apply_keep_alive(
+        &mut self,
+        remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
+        slot: Slot,
+    ) {
+        let keep_alive_overrides = self.keep_alive_overrides(slot, remote_ctx.is_some());
+        if let Err(e) = self
+            .apply_overrides(remote_ctx, slot, keep_alive_overrides, false)
+            .await
+        {
+            self.simnet_events_tx
+                .error(format!("Failed to keep accounts alive: {e}"));
+        }
+    }
+
+    /// Materializes scheduled overrides for a specific slot, adds the accounts they touch to
+    /// `keep_alive_bindings`, then applies keep-alive to every account on it.
     pub async fn materialize_overrides_for_slot(
         &mut self,
         remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
         target_slot: Slot,
     ) -> SurfpoolResult<()> {
-        // Remove and get overrides for this slot
-        let Some(overrides) = self.scheduled_overrides.take(&target_slot)? else {
-            // No overrides for this slot
-            return Ok(());
-        };
+        let materialized = async {
+            if let Some(overrides) = self.scheduled_overrides.take(&target_slot)? {
+                let touched = self
+                    .apply_overrides(remote_ctx, target_slot, overrides, true)
+                    .await?;
+                self.enroll_keep_alive(touched);
+            }
+            Ok::<_, SurfpoolError>(())
+        }
+        .await;
+        // Last, so it lands after any override has fetched its account from the remote, and even
+        // when one failed. At the current slot, which `target_slot` need not be.
+        let current_slot = self.latest_epoch_info.absolute_slot;
+        self.apply_keep_alive(remote_ctx, current_slot).await;
+        materialized
+    }
 
+    /// Applies `overrides` in order and returns the scheduled ones whose template imports
+    /// keep-alive. `scheduled` overrides came out of this slot's schedule, which only registered
+    /// scenarios fill: when one fails, the ones not reached yet go back into it.
+    async fn apply_overrides(
+        &mut self,
+        remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
+        target_slot: Slot,
+        overrides: Vec<OverrideInstance>,
+        scheduled: bool,
+    ) -> SurfpoolResult<Vec<KeepAliveSource>> {
+        if overrides.is_empty() {
+            return Ok(Vec::new());
+        }
         debug!(
             "Materializing {} override(s) for slot {}",
             overrides.len(),
@@ -3359,10 +3577,14 @@ impl SurfnetSvm {
         );
 
         let mut settled_this_slot: HashSet<Pubkey> = HashSet::new();
+        let mut keep_alive_touched: Vec<KeepAliveSource> = Vec::new();
 
         // `take` already emptied the slot, so bailing out mid-loop would drop every override that
         // has not been reached yet. Put the unprocessed tail back before returning the error.
         let restore_unprocessed = |svm: &mut Self, from: usize| {
+            if !scheduled {
+                return;
+            }
             if let Err(e) = svm
                 .scheduled_overrides
                 .store(target_slot, overrides[from..].to_vec())
@@ -3408,6 +3630,24 @@ impl SurfnetSvm {
                 }
             };
 
+            // Joins keep-alive only once its write succeeds: a failed override leaves the account as
+            // if no scenario had touched it.
+            let keep_alive_off = override_instance.turns_keep_alive_off();
+            let mut keep_alive_source = None;
+            if scheduled
+                && (keep_alive_off
+                    || template_registry()
+                        .get(&override_instance.template_id)
+                        .is_some_and(|template| !template.keep_alive.is_empty()))
+            {
+                keep_alive_source = Some(KeepAliveSource {
+                    template: override_instance.template_id.clone(),
+                    address: account_pubkey,
+                    values: override_instance.values.clone(),
+                    off: keep_alive_off,
+                });
+            }
+
             debug!(
                 "Processing override {} for account {} (label: {:?})",
                 override_instance.id, account_pubkey, override_instance.label
@@ -3423,10 +3663,22 @@ impl SurfnetSvm {
                         account_pubkey
                     );
 
-                    let fetched = match client
+                    let result = client
                         .get_account(&account_pubkey, CommitmentConfig::confirmed())
                         .await
-                    {
+                        .map(|result| {
+                            if scheduled {
+                                return result;
+                            }
+                            // Keep-alive fetches its target unasked, so it honours an owner marked
+                            // offline with its owned accounts, as an ordinary read does.
+                            Self::filter_downloaded_account_result(
+                                &account_pubkey,
+                                result,
+                                &self.offline_account_owners(),
+                            )
+                        });
+                    let fetched = match result {
                         Ok(GetAccountResult::FoundAccount(_pubkey, remote_account, _)) => {
                             Some((remote_account, None))
                         }
@@ -3510,6 +3762,8 @@ impl SurfnetSvm {
                 Ok(account) => account,
                 Err(e) => {
                     restore_unprocessed(self, index);
+                    // The overrides before this one wrote their accounts, so they still join.
+                    self.enroll_keep_alive(std::mem::take(&mut keep_alive_touched));
                     return Err(e);
                 }
             };
@@ -3581,6 +3835,7 @@ impl SurfnetSvm {
                                     account_pubkey
                                 );
                                 settled_this_slot.insert(account_pubkey);
+                                keep_alive_touched.extend(keep_alive_source.take());
                             }
                         }
                         Err(e) => warn!(
@@ -3604,7 +3859,10 @@ impl SurfnetSvm {
                 {
                     Ok(Some(writes)) => {
                         match write_all_or_none(self, writes, target_slot) {
-                            Ok(written) => settled_this_slot.extend(written),
+                            Ok(written) => {
+                                settled_this_slot.extend(written);
+                                keep_alive_touched.extend(keep_alive_source.take());
+                            }
                             Err(e) => warn!(
                                 "Skipping override {} for {}: {}",
                                 override_instance.id, account_pubkey, e
@@ -3654,8 +3912,11 @@ impl SurfnetSvm {
                             target_slot,
                         ) {
                             restore_unprocessed(self, index);
+                            // The overrides before this one wrote their accounts, so they still join.
+                            self.enroll_keep_alive(std::mem::take(&mut keep_alive_touched));
                             return Err(e);
                         }
+                        keep_alive_touched.extend(keep_alive_source.take());
                         continue;
                     }
                 }
@@ -3696,14 +3957,12 @@ impl SurfnetSvm {
                 // Get account data
                 let account_data = account.data();
 
-                // Check if account data is valid (has at least discriminator)
-                if account_data.len() < 8 {
+                // Check the account holds data to decode
+                if account_data.is_empty() {
                     warn!(
-                        "Account {} has insufficient data ({} bytes) for override {}. \
-                        Enable fetchBeforeUse: true to fetch account data from mainnet first.",
-                        account_pubkey,
-                        account_data.len(),
-                        override_instance.id
+                        "Account {} has no data for override {}. Enable fetchBeforeUse: true \
+                        to fetch account data from mainnet first.",
+                        account_pubkey, override_instance.id
                     );
                     continue;
                 }
@@ -3718,8 +3977,7 @@ impl SurfnetSvm {
                     Ok(data) => data,
                     Err(e) => {
                         warn!(
-                            "Failed to forge account data for {} (override {}): {}. \
-                            If the account doesn't exist locally, enable fetchBeforeUse: true.",
+                            "Failed to forge account data for {} (override {}): {}",
                             account_pubkey, override_instance.id, e
                         );
                         continue;
@@ -3753,23 +4011,155 @@ impl SurfnetSvm {
                         override_instance.id
                     );
                     settled_this_slot.insert(account_pubkey);
+                    keep_alive_touched.extend(keep_alive_source.take());
                 }
             }
         }
 
-        Ok(())
+        Ok(keep_alive_touched)
+    }
+
+    /// Adds the accounts that `touched` makes keep-alive imports rewrite.
+    fn enroll_keep_alive(&mut self, touched: Vec<KeepAliveSource>) {
+        for source in touched {
+            if source.off {
+                self.keep_alive_bindings
+                    .retain(|binding| binding.address != source.address);
+                info!("Keep-alive stops rewriting {}", source.address);
+                continue;
+            }
+            let Some(template) = template_registry().get(&source.template) else {
+                continue;
+            };
+            for (index, import) in template.keep_alive.iter().enumerate() {
+                let Some(address) = import.address(source.address, &source.values) else {
+                    warn!(
+                        "Keep-alive '{}' of override template '{}' has no address for {}",
+                        import.template, template.id, source.address
+                    );
+                    continue;
+                };
+                let binding = KeepAliveBinding {
+                    template: template.id.clone(),
+                    import: index,
+                    address,
+                };
+                if self.keep_alive_bindings.insert(binding) {
+                    info!(
+                        "Keep-alive '{}' rewrites {} every slot",
+                        import.template, address
+                    );
+                }
+            }
+        }
+    }
+
+    /// The keep-alive overrides for every binding at `slot`. A missing account is fetched first when
+    /// `can_fetch` and not offline, otherwise skipped.
+    fn keep_alive_overrides(&self, slot: Slot, can_fetch: bool) -> Vec<OverrideInstance> {
+        // The time the open slot's Clock sysvar holds. The Clock advances by each slot's own
+        // interval, so recomputing it from the slot would apply a changed slot interval to every
+        // slot since the last time travel or restart.
+        let clock = KeepAliveClock {
+            slot,
+            unix_time_ms: self.updated_at,
+        };
+        let mut instances = Vec::new();
+        for binding in &self.keep_alive_bindings {
+            let Some(import) = template_registry()
+                .get(&binding.template)
+                .and_then(|template| template.keep_alive.get(binding.import))
+            else {
+                continue;
+            };
+            let missing = match self.get_account(&binding.address) {
+                Ok(Some(_)) => false,
+                Ok(None)
+                    if can_fetch
+                        && !self
+                            .offline_accounts
+                            .contains_key(&binding.address.to_string())
+                            .unwrap_or(false) =>
+                {
+                    true
+                }
+                Ok(None) => {
+                    debug!("Keep-alive skips {}: not in this surfnet", binding.address);
+                    continue;
+                }
+                Err(e) => {
+                    warn!("Keep-alive cannot read {}: {}", binding.address, e);
+                    continue;
+                }
+            };
+            let values = match import.values_at(&clock) {
+                Ok(values) => values,
+                Err(e) => {
+                    warn!(
+                        "Keep-alive '{}' skips {}: {}",
+                        import.template, binding.address, e
+                    );
+                    continue;
+                }
+            };
+            let mut instance = OverrideInstance::new(
+                import.template.clone(),
+                0,
+                surfpool_types::AccountAddress::Pubkey(binding.address.to_string()),
+            )
+            .with_values(values)
+            .with_label(format!("keep-alive {}", import.template));
+            instance.id = format!("keep-alive:{}:{}", import.template, binding.address);
+            instance.fetch_before_use = missing;
+            instances.push(instance);
+        }
+        instances
+    }
+
+    /// Filters the downloaded account result to remove accounts owned by offline owners.
+    pub(crate) fn filter_downloaded_account_result(
+        requested_pubkey: &Pubkey,
+        result: GetAccountResult,
+        offline_owners: &[Pubkey],
+    ) -> GetAccountResult {
+        match result {
+            GetAccountResult::FoundAccount(_, account, _)
+            | GetAccountResult::FoundCoupledAccount((_, account), _, _)
+                if offline_owners.contains(&account.owner) =>
+            {
+                GetAccountResult::None(*requested_pubkey)
+            }
+            other => other,
+        }
+    }
+
+    /// The owners marked offline with their owned accounts, whose accounts are never downloaded.
+    pub(crate) fn offline_account_owners(&self) -> Vec<Pubkey> {
+        self.offline_accounts
+            .into_iter()
+            .unwrap_or_else(|e| {
+                warn!("Failed to iterate offline_accounts: {}", e);
+                Box::new(std::iter::empty())
+            })
+            .filter(|(_, config)| config.include_owned_accounts)
+            .filter_map(|(key, _)| match key.parse() {
+                Ok(pubkey) => Some(pubkey),
+                Err(e) => {
+                    warn!("Invalid pubkey in offline_accounts: {}: {}", key, e);
+                    None
+                }
+            })
+            .collect()
     }
 
     /// Forges account data by applying overrides to existing account data
     ///
     /// This function:
-    /// 1. Validates account data size (must be at least 8 bytes for discriminator)
-    /// 2. Splits discriminator and serialized data
-    /// 3. Finds the account type in the IDL using the discriminator
-    /// 4. Deserializes the account data
-    /// 5. Applies field overrides using dot notation
-    /// 6. Re-serializes the modified data
-    /// 7. Reconstructs the account data with the original discriminator
+    /// 1. Resolves the account type, then splits its discriminator off the serialized data
+    /// 2. Deserializes the account data
+    /// 3. Applies field overrides using dot notation
+    /// 4. Re-serializes the modified data
+    /// 5. Reconstructs the account data with the original discriminator
     ///
     /// # Arguments
     /// * `account_pubkey` - The account address (for error messages)
@@ -3786,30 +4176,13 @@ impl SurfnetSvm {
         idl: &Idl,
         overrides: &HashMap<String, serde_json::Value>,
     ) -> SurfpoolResult<Vec<u8>> {
-        // Validate account data size
-        if account_data.len() < 8 {
-            return Err(SurfpoolError::invalid_account_data(
-                account_pubkey,
-                "Account data too small to be an Anchor account (need at least 8 bytes for discriminator)",
-                Some("Data length too small"),
-            ));
-        }
-
-        // Split discriminator and data
-        let discriminator = &account_data[..8];
-        let serialized_data = &account_data[8..];
-
-        // Find the account type using the discriminator
-        let account_def = idl
-            .accounts
-            .iter()
-            .find(|acc| acc.discriminator.eq(discriminator))
-            .ok_or_else(|| {
-                SurfpoolError::internal(format!(
-                    "Account with discriminator '{:?}' not found in IDL",
-                    discriminator
-                ))
-            })?;
+        // Find the account type, then split its discriminator off the data
+        let account_def = resolve_idl_account_for_data(idl, account_data).map_err(|reason| {
+            SurfpoolError::internal(format!("Account {account_pubkey}: {reason}"))
+        })?;
+        let prefix_len = account_def.discriminator.len();
+        let discriminator = &account_data[..prefix_len];
+        let serialized_data = &account_data[prefix_len..];
 
         let encoded =
             Self::get_forged_idl_type_data(serialized_data, idl, &account_def.name, overrides)?;
@@ -3833,25 +4206,10 @@ impl SurfnetSvm {
                 SurfpoolError::internal(format!("Type definition '{}' not found in IDL", type_name))
             })?;
 
-        // Set up generics for parsing
-        let empty_vec = vec![];
-        let idl_type_def_generics = idl
-            .types
-            .iter()
-            .find(|t| t.name == account_type.name)
-            .map(|t| &t.generics);
-
         // Deserialize the account data using proper Borsh deserialization
         // Use the version that returns leftover bytes to preserve any trailing padding
         let (mut parsed_value, leftover_bytes) =
-            parse_bytes_to_value_with_expected_idl_type_def_ty_with_leftover_bytes(
-                serialized_data,
-                &account_type.ty,
-                &idl.types,
-                &vec![],
-                idl_type_def_generics.unwrap_or(&empty_vec),
-            )
-            .map_err(|e| {
+            decode_account_body(account_type, &idl.types, serialized_data).map_err(|e| {
                 SurfpoolError::deserialize_error(
                     "account data",
                     format!("Failed to deserialize account data using Borsh: {}", e),
@@ -4007,6 +4365,7 @@ impl SurfnetSvm {
             if !remaining.is_empty() {
                 self.signature_subscriptions.insert(*signature, remaining);
             }
+            self.subscription_wake.notify_waiters();
         }
     }
 
@@ -4037,6 +4396,7 @@ impl SurfnetSvm {
                 self.account_subscriptions
                     .insert(*account_updated_pubkey, remaining);
             }
+            self.subscription_wake.notify_waiters();
         }
     }
 
@@ -4071,6 +4431,7 @@ impl SurfnetSvm {
             if !remaining.is_empty() {
                 self.program_subscriptions.insert(program_id, remaining);
             }
+            self.subscription_wake.notify_waiters();
         }
     }
 
@@ -4363,8 +4724,12 @@ impl SurfnetSvm {
     }
 
     pub fn notify_slot_subscribers(&mut self, slot: Slot, parent: Slot, root: Slot) {
+        if self.slot_subscriptions.is_empty() {
+            return;
+        }
         self.slot_subscriptions
             .retain(|tx| tx.send(SlotInfo { slot, parent, root }).is_ok());
+        self.subscription_wake.notify_waiters();
     }
 
     /// Registers a new sender for `slotsUpdatesSubscribe` notifications and
@@ -4392,6 +4757,7 @@ impl SurfnetSvm {
         let arc = Arc::new(update);
         self.slots_updates_subscriptions
             .retain(|tx| tx.send(arc.clone()).is_ok());
+        self.subscription_wake.notify_waiters();
     }
 
     /// Sends a slot status to Geyser plugins and mirrors it to `slotsUpdatesSubscribe`, so the
@@ -4414,6 +4780,7 @@ impl SurfnetSvm {
                 Some(SlotUpdate::OptimisticConfirmation { slot, timestamp })
             }
             GeyserSlotStatus::Rooted => Some(SlotUpdate::Root { slot, timestamp }),
+            GeyserSlotStatus::Completed => Some(SlotUpdate::Completed { slot, timestamp }),
         };
         self.geyser_events_tx
             .send(GeyserEvent::UpdateSlotStatus {
@@ -4566,6 +4933,7 @@ impl SurfnetSvm {
                     logs: logs.clone(),
                 };
                 let _ = tx.send((self.get_latest_absolute_slot(), message));
+                self.subscription_wake.notify_waiters();
             }
         }
     }
@@ -4647,6 +5015,7 @@ impl SurfnetSvm {
                 tx.send(update).is_ok()
             })
             .collect();
+        self.subscription_wake.notify_waiters();
     }
 
     /// Registers a snapshot subscription and returns a sender and receiver for notifications.
@@ -4662,18 +5031,50 @@ impl SurfnetSvm {
         (tx, rx)
     }
 
+    /// Downloads a JSON account snapshot from `snapshot_url` and parses it.
+    ///
+    /// Fails if the server returns a non-success status, takes longer than
+    /// 10 seconds to connect or 5 minutes to finish, or sends a body larger
+    /// than 256 MiB.
     pub async fn fetch_snapshot_from_url(
         snapshot_url: &str,
     ) -> Result<
         std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>>,
         Box<dyn std::error::Error + Send + Sync>,
     > {
-        let response = reqwest::get(snapshot_url).await?;
-        let text = response.text().await?;
+        Self::fetch_snapshot_from_url_with_limit(snapshot_url, MAX_SNAPSHOT_DOWNLOAD_BYTES).await
+    }
 
-        // Parse the JSON snapshot data
+    async fn fetch_snapshot_from_url_with_limit(
+        snapshot_url: &str,
+        max_bytes: usize,
+    ) -> Result<
+        std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        let client = reqwest::Client::builder()
+            .connect_timeout(SNAPSHOT_CONNECT_TIMEOUT)
+            .timeout(SNAPSHOT_DOWNLOAD_TIMEOUT)
+            .build()?;
+        let mut response = client.get(snapshot_url).send().await?.error_for_status()?;
+
+        let too_large = || format!("snapshot exceeds the {max_bytes}-byte download limit");
+        // Content-Length is only an early rejection; the streamed byte count
+        // below is what enforces the limit.
+        let declared_len = response.content_length();
+        if declared_len.is_some_and(|len| len > max_bytes as u64) {
+            return Err(too_large().into());
+        }
+        let mut body = Vec::with_capacity(declared_len.unwrap_or(0) as usize);
+        while let Some(chunk) = response.chunk().await? {
+            if body.len() + chunk.len() > max_bytes {
+                return Err(too_large().into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+
         let snapshot: std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>> =
-            serde_json::from_str(&text)?;
+            serde_json::from_slice(&body)?;
 
         Ok(snapshot)
     }
@@ -4871,33 +5272,18 @@ impl SurfnetSvm {
                 // with the most recent one, to see if the account data can be parsed to the IDL type
                 for idl in &ordered_available_idls {
                     // If we have a valid IDL, use it to parse the account data
-                    let discriminator = &data[..8];
-                    if let Some(matching_account) = idl
-                        .accounts
-                        .iter()
-                        .find(|a| a.discriminator.eq(&discriminator))
-                    {
+                    if let Ok(matching_account) = resolve_idl_account_for_data(idl, data) {
                         // If we found a matching account, we can look up the type to parse the account
                         if let Some(account_type) =
                             idl.types.iter().find(|t| t.name == matching_account.name)
                         {
-                            let empty_vec = vec![];
-                            let idl_type_def_generics = idl
-                                .types
-                                .iter()
-                                .find(|t| t.name == account_type.name)
-                                .map(|t| &t.generics);
-
                             // If we found a matching account type, we can use it to parse the account data
-                            let rest = data[8..].as_ref();
-                            if let Ok(parsed_value) =
-                                parse_bytes_to_value_with_expected_idl_type_def_ty(
-                                    rest,
-                                    &account_type.ty,
-                                    &idl.types,
-                                    &vec![],
-                                    idl_type_def_generics.unwrap_or(&empty_vec),
-                                )
+                            let rest = &data[matching_account.discriminator.len()..];
+                            // Zero-filled tail is allocated-but-unused space; any other leftover means the wrong type.
+                            if let Some((parsed_value, _)) =
+                                decode_account_body(account_type, &idl.types, rest)
+                                    .ok()
+                                    .filter(|(_, leftover)| leftover.iter().all(|b| *b == 0))
                             {
                                 return UiAccount {
                                     lamports: account.lamports(),
@@ -5165,17 +5551,22 @@ impl SurfnetSvm {
             base_slot
         );
 
-        // Schedule overrides by adding base slot to their scenario-relative slots
+        // Every slot is checked before anything is stored, so a bad override leaves no partial plan.
+        let mut scheduled = Vec::with_capacity(scenario.overrides.len());
         for override_instance in scenario.overrides {
             let scenario_relative_slot = override_instance.scenario_relative_slot;
             // Both operands are caller-supplied, so the sum has to be checked.
             let absolute_slot = base_slot.checked_add(scenario_relative_slot).ok_or_else(|| {
-                SurfpoolError::internal(format!(
+                SurfpoolError::invalid_params(format!(
                     "Override {} cannot be scheduled: base slot {} plus relative slot {} overflows",
                     override_instance.id, base_slot, scenario_relative_slot
                 ))
             })?;
+            scheduled.push((absolute_slot, override_instance));
+        }
 
+        for (absolute_slot, override_instance) in scheduled {
+            let scenario_relative_slot = override_instance.scenario_relative_slot;
             debug!(
                 "Scheduling override at absolute slot {} (base {} + relative {})",
                 absolute_slot, base_slot, scenario_relative_slot
@@ -5222,8 +5613,38 @@ mod tests {
 
     use super::*;
     use crate::{
-        storage::tests::TestType, surfnet::locker::SurfnetSvmLocker, tests::helpers::canned_rpc,
+        storage::tests::TestType,
+        surfnet::locker::SurfnetSvmLocker,
+        tests::helpers::{UNHEALTHY_OFFSET, canned_rpc, scheduled_override_fixture},
     };
+
+    /// Keep-alive stamps the open slot with the time its Clock holds. After the slot interval
+    /// changes, a time recomputed from the slot applies the new interval to every slot since the
+    /// last time anchor and runs ahead of that Clock.
+    #[test]
+    fn keep_alive_stamps_the_clock_time_after_the_slot_interval_changes() {
+        let (mut svm, _events_rx, _geyser_rx) = SurfnetSvm::default();
+        for _ in 0..10 {
+            svm.confirm_current_block().unwrap();
+        }
+        svm.slot_time *= 3;
+        for _ in 0..10 {
+            svm.confirm_current_block().unwrap();
+        }
+
+        let slot = svm.get_latest_absolute_slot();
+        let clock = svm.inner.get_sysvar::<Clock>();
+        assert_eq!(svm.updated_at / 1_000, clock.unix_timestamp as u64);
+        let recomputed = svm
+            .calculate_block_time_for_slot(slot)
+            .saturating_sub(svm.block_time_lag())
+            / 1_000;
+        assert!(
+            recomputed > clock.unix_timestamp as u64,
+            "the slot-based time {recomputed} should run ahead of the Clock {}",
+            clock.unix_timestamp
+        );
+    }
 
     #[test]
     fn startup_status_subscription_tracks_accepted_transitions() {
@@ -5374,6 +5795,188 @@ mod tests {
         assert_eq!(&patched[64..72], &42u64.to_le_bytes());
         assert_eq!(&patched[..64], &account.data[..64]);
         assert_eq!(&patched[72..], &account.data[72..]);
+    }
+
+    fn undiscriminated_idl(bodies: &[(&str, &str)]) -> Idl {
+        let accounts: Vec<String> = bodies
+            .iter()
+            .map(|(name, _)| format!(r#"{{"name":"{name}","discriminator":[]}}"#))
+            .collect();
+        let types: Vec<String> = bodies
+            .iter()
+            .map(|(name, fields)| {
+                format!(r#"{{"name":"{name}","type":{{"kind":"struct","fields":[{fields}]}}}}"#)
+            })
+            .collect();
+
+        serde_json::from_str(&format!(
+            r#"{{
+                "address": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
+                "metadata": {{"name": "undiscriminated", "version": "0.1.0", "spec": "0.1.0"}},
+                "instructions": [],
+                "accounts": [{}],
+                "types": [{}]
+            }}"#,
+            accounts.join(","),
+            types.join(",")
+        ))
+        .expect("synthetic IDL")
+    }
+
+    const TWO_U64: &str = r#"{"name":"first","type":"u64"},{"name":"second","type":"u64"}"#;
+    const THREE_U64: &str = r#"{"name":"alpha","type":"u64"},{"name":"beta","type":"u64"},{"name":"gamma","type":"u64"}"#;
+
+    #[test]
+    fn forge_tells_undiscriminated_accounts_apart_by_exact_fill() {
+        let idl = undiscriminated_idl(&[("Small", TWO_U64), ("Large", THREE_U64)]);
+        let (svm, _events_rx, _geyser_rx) = SurfnetSvm::default();
+        let pubkey = Pubkey::new_unique();
+
+        let small: Vec<u8> = [7u64, 8].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let forged = svm
+            .get_forged_account_data(
+                &pubkey,
+                &small,
+                &idl,
+                &HashMap::from([("second".to_string(), serde_json::json!(99u64))]),
+            )
+            .expect("16 bytes must resolve to Small");
+        assert_eq!(forged.len(), small.len());
+        assert_eq!(&forged[..8], &small[..8]);
+        assert_eq!(&forged[8..16], &99u64.to_le_bytes());
+
+        let large: Vec<u8> = [1u64, 2, 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let forged = svm
+            .get_forged_account_data(
+                &pubkey,
+                &large,
+                &idl,
+                &HashMap::from([("gamma".to_string(), serde_json::json!(55u64))]),
+            )
+            .expect("24 bytes must resolve to Large");
+        assert_eq!(forged.len(), large.len());
+        assert_eq!(&forged[..16], &large[..16]);
+        assert_eq!(&forged[16..24], &55u64.to_le_bytes());
+
+        let mut trailing = small.clone();
+        trailing.extend_from_slice(&[9, 9, 9]);
+        svm.get_forged_account_data(&pubkey, &trailing, &idl, &HashMap::new())
+            .expect_err("19 bytes fill neither Small nor Large exactly");
+    }
+
+    #[test]
+    fn forge_refuses_undiscriminated_accounts_that_share_a_size() {
+        let idl = undiscriminated_idl(&[("Left", TWO_U64), ("Right", TWO_U64)]);
+        let (svm, _events_rx, _geyser_rx) = SurfnetSvm::default();
+
+        let data: Vec<u8> = [7u64, 8].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let error = svm
+            .get_forged_account_data(
+                &Pubkey::new_unique(),
+                &data,
+                &idl,
+                &HashMap::from([("second".to_string(), serde_json::json!(99u64))]),
+            )
+            .expect_err("two 16-byte types cannot be told apart");
+        assert!(
+            error.to_string().contains("ambiguous"),
+            "the error should name the ambiguity, got: {error}"
+        );
+    }
+
+    #[test]
+    fn forge_prefers_the_longer_discriminator_over_an_empty_one() {
+        let idl: Idl = serde_json::from_str(
+            r#"{
+                "address": "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8",
+                "metadata": {"name": "mixed", "version": "0.1.0", "spec": "0.1.0"},
+                "instructions": [],
+                "accounts": [
+                    {"name": "Loose", "discriminator": []},
+                    {"name": "Tight", "discriminator": [1, 2, 3, 4, 5, 6, 7, 8]}
+                ],
+                "types": [
+                    {"name": "Loose", "type": {"kind": "struct", "fields": [{"name": "a", "type": "u64"}]}},
+                    {"name": "Tight", "type": {"kind": "struct", "fields": [{"name": "b", "type": "u64"}]}}
+                ]
+            }"#,
+        )
+        .expect("synthetic IDL");
+
+        let (svm, _events_rx, _geyser_rx) = SurfnetSvm::default();
+        let mut data: Vec<u8> = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        data.extend_from_slice(&9u64.to_le_bytes());
+
+        let forged = svm
+            .get_forged_account_data(
+                &Pubkey::new_unique(),
+                &data,
+                &idl,
+                &HashMap::from([("b".to_string(), serde_json::json!(4u64))]),
+            )
+            .expect("the 8-byte discriminator must win over the empty one");
+        assert_eq!(
+            &forged[..8],
+            &data[..8],
+            "Tight's discriminator must be preserved"
+        );
+        assert_eq!(
+            &forged[8..16],
+            &4u64.to_le_bytes(),
+            "b was overridden as Tight's field, not Loose's"
+        );
+    }
+
+    #[test]
+    fn forge_round_trips_a_synthetic_amm_info() {
+        let registry = crate::scenarios::TemplateRegistry::new();
+        let idl = registry.get("raydium-amm-fees").expect("template").idl();
+        let (svm, _events_rx, _geyser_rx) = SurfnetSvm::default();
+
+        // status 6 (swap only) and a 25/10000 swap fee, at the offsets state.rs declares.
+        let mut data = vec![0u8; 752];
+        data[..8].copy_from_slice(&6u64.to_le_bytes());
+        data[176..184].copy_from_slice(&25u64.to_le_bytes());
+        data[184..192].copy_from_slice(&10_000u64.to_le_bytes());
+
+        let untouched = svm
+            .get_forged_account_data(&Pubkey::new_unique(), &data, idl, &HashMap::new())
+            .expect("a 752-byte account must resolve to AmmInfo");
+        assert_eq!(untouched, data, "a no-op forge must not move a byte");
+
+        let forged = svm
+            .get_forged_account_data(
+                &Pubkey::new_unique(),
+                &data,
+                idl,
+                &HashMap::from([(
+                    "fees.swap_fee_numerator".to_string(),
+                    serde_json::json!(100u64),
+                )]),
+            )
+            .expect("fee override on AmmInfo");
+        let changed: Vec<usize> = (0..data.len()).filter(|i| forged[*i] != data[*i]).collect();
+        assert_eq!(
+            changed,
+            vec![176],
+            "only swap_fee_numerator's low byte changes when 25 becomes 100"
+        );
+
+        data[..8].copy_from_slice(&0u64.to_le_bytes());
+        let forged = svm
+            .get_forged_account_data(
+                &Pubkey::new_unique(),
+                &data,
+                idl,
+                &HashMap::from([("status".to_string(), serde_json::json!(1u64))]),
+            )
+            .expect("a zero-status pool must still resolve to AmmInfo");
+        let changed: Vec<usize> = (0..data.len()).filter(|i| forged[*i] != data[*i]).collect();
+        assert_eq!(
+            changed,
+            vec![0],
+            "status must be read at offset 0, not after a discriminator"
+        );
     }
 
     /// A 165-byte SPL token account of `mint` (state = Initialized), which sends `get_account`
@@ -6566,6 +7169,27 @@ mod tests {
         assert_eq!(read(&svm, &[open])[0].0, height + 1);
     }
 
+    #[test]
+    fn test_builtin_idls_are_registered_once_across_restarts() {
+        let test_type = TestType::sqlite();
+        let TestType::OnDiskSqlite(database_url) = &test_type else {
+            unreachable!()
+        };
+        let config = SurfnetSvmConfig {
+            surfnet_id: "builtin-idls".to_string(),
+            ..SurfnetSvmConfig::default()
+        };
+        for _ in 0..2 {
+            let (mut svm, _events_rx, _geyser_rx) =
+                SurfnetSvm::new_with_db(Some(database_url), config.clone()).unwrap();
+            svm.confirm_current_block().unwrap();
+            for (program_id, versions) in svm.registered_idls.into_iter().unwrap() {
+                assert_eq!(versions.len(), 1, "{program_id}");
+            }
+            svm.shutdown();
+        }
+    }
+
     #[test_case(TestType::sqlite(); "with on-disk sqlite db")]
     #[cfg_attr(feature = "postgres", test_case(TestType::postgres(); "with postgres db"))]
     fn test_new_with_db_restores_last_checkpoint_slot_from_block_only_recovery(
@@ -7548,13 +8172,34 @@ mod tests {
         assert_eq!(streamed.slot, landing);
     }
 
+    #[test]
+    fn clock_stays_positive_when_milliseconds_exceed_i64_max() {
+        let (mut svm, _events_rx, _geyser_rx) = SurfnetSvm::default();
+        svm.updated_at = i64::MAX as u64 + 1_200;
+
+        for _ in 0..3 {
+            svm.confirm_current_block().unwrap();
+        }
+
+        let clock = svm.inner.get_sysvar::<Clock>();
+        assert!(clock.unix_timestamp > 0);
+        assert_eq!(clock.unix_timestamp, (svm.updated_at / 1_000) as i64);
+    }
+
     /// A forward time travel skips the slots it jumps, as a leader's missed slots are: the
     /// block it lands on is built on the last block, the skipped slots hold none, heights stay
     /// consecutive, and every block is rooted once and in order, the ones before the jump too.
     /// Two travels with no block between skip as one.
-    #[test]
-    fn time_travel_skips_the_slots_it_jumps() {
-        let (mut svm, _events_rx, geyser_rx) = SurfnetSvm::default();
+    #[test_case(false; "tower_bft")]
+    #[test_case(true; "alpenglow")]
+    fn time_travel_skips_the_slots_it_jumps(alpenglow: bool) {
+        let features = if alpenglow {
+            SvmFeatureConfig::new().enable(agave_feature_set::alpenglow::id())
+        } else {
+            SvmFeatureConfig::new().disable(agave_feature_set::alpenglow::id())
+        };
+        let (mut svm, _events_rx, geyser_rx) =
+            TestType::no_db().initialize_svm_with_features(features);
         let finalized_blocks = svm.subscribe_for_block_updates(
             CommitmentLevel::Finalized,
             None,
@@ -7578,6 +8223,12 @@ mod tests {
             [(landing, svm.latest_blockhash()), slot_hashes[1]]
         );
         assert_eq!(slot_hashes[1].0, last_block);
+        if alpenglow {
+            assert_eq!(
+                svm.slot_for_commitment(&CommitmentConfig::finalized()),
+                last_block
+            );
+        }
         for _ in 0..=svm.finalization_slot_threshold() {
             svm.confirm_current_block().unwrap();
         }
@@ -7600,9 +8251,9 @@ mod tests {
         let produced: Vec<Slot> = blocks.iter().map(|block| block.slot).collect();
         assert_eq!(roots, produced[..roots.len()]);
         assert!(roots.contains(&last_block) && roots.contains(&landing));
-        // Around the jump, Geyser hears each block's entry, then its metadata, Processed and
-        // Confirmed; the landing announced on the last block before content can reach it; each
-        // block rooted once, with its parent; and nothing for a skipped slot.
+        // Around the jump, Geyser hears each block's entry, then Completed, its metadata,
+        // Processed and Confirmed; the landing announced on the last block before content can
+        // reach it; each block rooted once, with its parent; and nothing for a skipped slot.
         let lifecycle: Vec<_> = events
             .iter()
             .filter_map(|event| match event {
@@ -7620,23 +8271,35 @@ mod tests {
             .filter(|(slot, ..)| (last_block..=landing).contains(slot))
             .collect();
         let (last, before) = (last_block, last_block - 1);
-        let expected = [
+        let mut expected = vec![
             (last, "CreatedBank", Some(before)),
             (last, "Entry", None),
+            (last, "Completed", None),
             (last, "BlockMeta", None),
             (last, "Processed", Some(before)),
             (last, "Confirmed", None),
+        ];
+        if alpenglow {
+            expected.push((last, "Rooted", Some(before)));
+        }
+        expected.extend([
             (last + 1, "CreatedBank", Some(last)),
             (last + 50, "CreatedBank", Some(last)),
             (landing, "CreatedBank", Some(last)),
             (landing, "Entry", None),
+            (landing, "Completed", None),
             (landing, "BlockMeta", None),
             (landing, "Processed", Some(last)),
             (landing, "Confirmed", None),
-            (last, "Rooted", Some(before)),
-            (landing, "Rooted", Some(last)),
-        ]
-        .map(|(slot, status, parent)| (slot, status.to_string(), parent));
+        ]);
+        if !alpenglow {
+            expected.push((last, "Rooted", Some(before)));
+        }
+        expected.push((landing, "Rooted", Some(last)));
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(slot, status, parent)| (slot, status.to_string(), parent))
+            .collect();
         assert_eq!(lifecycle, expected);
         let finalized: Vec<Slot> = finalized_blocks
             .try_iter()
@@ -8935,62 +9598,10 @@ mod tests {
         assert_eq!(restored_account.lamports, 1_000_000);
     }
 
-    /// `Obligation.unhealthy_borrow_value_sf` (u128), counting the discriminator.
-    const UNHEALTHY_OFFSET: usize = 2256;
-
-    /// A zeroed Kamino `Obligation` owned by klend. `SurfnetSvm::default()` already registers
-    /// the bundled template IDLs, so klend's is resolvable by owner program.
-    fn scheduled_override_fixture() -> (
-        SurfnetSvm,
-        Pubkey,
-        surfpool_types::OverrideInstance,
-        Receiver<GeyserEvent>,
-    ) {
-        let (mut surfnet_svm, _simnet_events_rx, geyser_events_rx) = SurfnetSvm::default();
-
-        let klend = Pubkey::from_str_const("KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD");
-        let idl: Idl = serde_json::from_str(crate::scenarios::registry::KAMINO_V1_IDL_CONTENT)
-            .expect("kamino idl");
-        let obligation_disc = &idl
-            .accounts
-            .iter()
-            .find(|a| a.name == "Obligation")
-            .expect("Obligation account")
-            .discriminator;
-
-        let mut data = vec![0u8; 3344];
-        data[..8].copy_from_slice(obligation_disc);
-
-        let account_pubkey = Pubkey::new_unique();
-        surfnet_svm
-            .inner
-            .set_account(
-                account_pubkey,
-                Account {
-                    lamports: 1_000_000,
-                    data,
-                    owner: klend,
-                    executable: false,
-                    rent_epoch: 0,
-                },
-            )
-            .expect("set obligation account");
-
-        let instance = surfpool_types::OverrideInstance::new(
-            "kamino-obligation-health".to_string(),
-            0,
-            surfpool_types::AccountAddress::Pubkey(account_pubkey.to_string()),
-        )
-        .with_values(HashMap::from([(
-            "unhealthy_borrow_value_sf".to_string(),
-            serde_json::json!(1_234u64),
-        )]));
-        (surfnet_svm, account_pubkey, instance, geyser_events_rx)
-    }
-
     #[tokio::test]
     async fn test_scenario_relative_slot_overflow_is_an_error_not_a_wrap() {
-        let (mut svm, account_pubkey, _instance, _geyser_events_rx) = scheduled_override_fixture();
+        let (mut svm, _simnet_events_rx, _geyser_events_rx) = SurfnetSvm::default();
+        let (account_pubkey, _instance) = scheduled_override_fixture(&mut svm);
 
         let mut far = surfpool_types::OverrideInstance::new(
             "kamino-obligation-health".to_string(),
@@ -9015,7 +9626,8 @@ mod tests {
     #[tokio::test]
     async fn forged_scenario_override_notifies_subscribers_and_geyser_once() {
         const SLOT: u64 = 500;
-        let (mut svm, account_pubkey, instance, geyser_events_rx) = scheduled_override_fixture();
+        let (mut svm, _simnet_events_rx, geyser_events_rx) = SurfnetSvm::default();
+        let (account_pubkey, instance) = scheduled_override_fixture(&mut svm);
         let account_updates = svm.subscribe_for_account_updates(&account_pubkey, None);
         let program_updates = svm.subscribe_for_program_updates(
             &Pubkey::from_str_const("KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD"),
@@ -9075,7 +9687,8 @@ mod tests {
         // immediately precedes unhealthy_borrow_value_sf in the Obligation layout
         const ALLOWED_OFFSET: usize = UNHEALTHY_OFFSET - 16;
 
-        let (mut svm, account_pubkey, first, _geyser_events_rx) = scheduled_override_fixture();
+        let (mut svm, _simnet_events_rx, _geyser_events_rx) = SurfnetSvm::default();
+        let (account_pubkey, first) = scheduled_override_fixture(&mut svm);
         let mut first = first;
         first.fetch_before_use = true;
 
@@ -9419,7 +10032,8 @@ mod tests {
     #[tokio::test]
     async fn an_idl_override_notifies_account_subscribers() {
         const SLOT: u64 = 500;
-        let (mut svm, account_pubkey, instance, _geyser_events_rx) = scheduled_override_fixture();
+        let (mut svm, _simnet_events_rx, _geyser_events_rx) = SurfnetSvm::default();
+        let (account_pubkey, instance) = scheduled_override_fixture(&mut svm);
         let updates =
             svm.subscribe_for_account_updates(&account_pubkey, Some(UiAccountEncoding::Base64));
         svm.scheduled_overrides.store(SLOT, vec![instance]).unwrap();
@@ -9433,5 +10047,109 @@ mod tests {
             .try_recv()
             .expect("the override must notify the account's subscribers");
         assert_eq!(update.data.decode(), Some(account.data));
+    }
+
+    #[tokio::test]
+    async fn an_empty_keep_alive_list_stops_keep_alive_on_the_account_it_writes() {
+        let (mut svm, _simnet_events_rx, _geyser_events_rx) = SurfnetSvm::default();
+        let (account_pubkey, instance) = scheduled_override_fixture(&mut svm);
+        let other = Pubkey::new_unique();
+        for address in [account_pubkey, other] {
+            svm.keep_alive_bindings.insert(KeepAliveBinding {
+                template: "an-earlier-override".to_string(),
+                import: 0,
+                address,
+            });
+        }
+        let mut play = async |slot: u64, keep_alive: serde_json::Value, values| {
+            let mut instance = instance.clone().with_values(values);
+            instance.keep_alive = Some(keep_alive);
+            svm.scheduled_overrides.store(slot, vec![instance]).unwrap();
+            svm.materialize_overrides_for_slot(&None, slot)
+                .await
+                .unwrap();
+            svm.keep_alive_bindings
+                .iter()
+                .map(|binding| binding.address)
+                .collect::<Vec<Pubkey>>()
+        };
+        let mut both = vec![account_pubkey, other];
+        both.sort();
+
+        let failed = HashMap::from([("nope".to_string(), serde_json::json!(1))]);
+        assert_eq!(play(500, serde_json::json!([]), failed).await, both);
+        for (slot, unsupported) in [
+            (501, serde_json::json!([{}])),
+            (502, serde_json::json!(false)),
+        ] {
+            assert_eq!(
+                play(slot, unsupported, instance.values.clone()).await,
+                both,
+                "a failed write and a value other than [] stop nothing"
+            );
+        }
+        assert_eq!(
+            play(503, serde_json::json!([]), instance.values.clone()).await,
+            vec![other],
+            "only the written account stops"
+        );
+    }
+
+    /// Serves one HTTP response with a chunked body and no Content-Length,
+    /// so only the streamed byte count can reveal the body's size.
+    async fn serve_chunked_once(chunks: Vec<Vec<u8>>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            for chunk in chunks {
+                let _ = socket
+                    .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                    .await;
+                let _ = socket.write_all(&chunk).await;
+                let _ = socket.write_all(b"\r\n").await;
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        format!("http://{addr}/snapshot.json")
+    }
+
+    #[tokio::test]
+    async fn snapshot_download_rejects_body_over_limit_without_content_length() {
+        let url = serve_chunked_once(vec![vec![b' '; 600], vec![b' '; 600]]).await;
+
+        let err = SurfnetSvm::fetch_snapshot_from_url_with_limit(&url, 1024)
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("download limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_download_parses_body_within_limit() {
+        let url = serve_chunked_once(vec![
+            b"{\"11111111111111111111111111111111\":".to_vec(),
+            b"null}".to_vec(),
+        ])
+        .await;
+
+        let snapshot = SurfnetSvm::fetch_snapshot_from_url_with_limit(&url, 1024)
+            .await
+            .unwrap();
+
+        assert_eq!(snapshot.len(), 1);
+        assert!(snapshot["11111111111111111111111111111111"].is_none());
     }
 }

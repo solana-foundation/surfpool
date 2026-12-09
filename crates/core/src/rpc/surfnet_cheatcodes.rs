@@ -13,7 +13,6 @@ use solana_epoch_info::EpochInfo;
 use solana_program_option::COption;
 use solana_rpc_client_api::response::Response as RpcResponse;
 use solana_system_interface::program as system_program;
-use solana_transaction::versioned::VersionedTransaction;
 use spl_associated_token_account_interface::address::get_associated_token_address_with_program_id;
 use surfpool_types::{
     AccountSnapshot, CheatcodeControlConfig, CheatcodeFilter, ClockCommand, ExportSnapshotConfig,
@@ -22,8 +21,8 @@ use surfpool_types::{
     StreamAccountsEntry, UiKeyedProfileResult,
     types::{
         AccountUpdate, ConfidentialBalanceKeys, DeriveConfidentialKeysResponse,
-        GetConfidentialBalanceResponse, SetSomeAccount, SupplyUpdate, TokenAccountUpdate,
-        UuidOrSignature,
+        GetConfidentialBalanceResponse, MintUpdate, SetSomeAccount, SupplyUpdate,
+        TokenAccountUpdate, UuidOrSignature,
     },
 };
 
@@ -32,15 +31,16 @@ use crate::{
     error::SurfpoolError,
     rpc::{
         State,
-        utils::{decode_and_deserialize, verify_pubkey, verify_pubkeys},
+        utils::{decode_transaction, into_versioned_transaction, verify_pubkey, verify_pubkeys},
     },
     surfnet::{
         AccountSource, GetAccountResult, locker::SvmAccessContext,
         surfnet_lite_svm::reject_managed_sysvar, svm::AccountUpdatePolicy,
     },
     types::{
-        TimeTravelConfig, TokenAccount, build_confidential_token_account_data,
-        decrypt_confidential_balances, derive_confidential_keys, mint_has_transfer_fee_config,
+        MintAccount, TimeTravelConfig, TokenAccount, build_confidential_mint_data,
+        build_confidential_token_account_data, decrypt_confidential_balances,
+        derive_confidential_keys, mint_has_transfer_fee_config,
     },
 };
 
@@ -138,6 +138,33 @@ impl TokenAccountUpdateExt for TokenAccountUpdate {
                     token_account.set_close_authority(COption::None);
                 }
             }
+        }
+        Ok(())
+    }
+}
+
+pub trait MintUpdateExt {
+    fn apply(self, mint: &mut MintAccount) -> Result<()>;
+}
+
+impl MintUpdateExt for MintUpdate {
+    /// Apply the update to the mint's base fields
+    fn apply(self, mint: &mut MintAccount) -> Result<()> {
+        if let Some(decimals) = self.decimals {
+            mint.set_decimals(decimals);
+        }
+        if let Some(mint_authority) = self.mint_authority {
+            match mint_authority {
+                SetSomeAccount::Account(pubkey) => {
+                    mint.set_mint_authority(COption::Some(verify_pubkey(&pubkey)?));
+                }
+                SetSomeAccount::NoAccount => {
+                    mint.set_mint_authority(COption::None);
+                }
+            }
+        }
+        if let Some(supply) = self.supply {
+            mint.set_supply(supply);
         }
         Ok(())
     }
@@ -381,6 +408,57 @@ pub trait SurfnetCheatcodes {
         owner: String,
         mint: String,
         update: TokenAccountUpdate,
+        token_program: Option<String>,
+    ) -> BoxFuture<Result<RpcResponse<()>>>;
+
+    /// A "cheat code" method for developers to set or update a token mint in Surfpool.
+    ///
+    /// The mint is created when it does not exist yet; fields left out keep their
+    /// current value.
+    ///
+    /// ## Parameters
+    /// - `mint`: The public key of the mint, as a base-58 encoded string.
+    /// - `update`: The `MintUpdate` struct containing the optional fields to update:
+    ///   - `decimals` (u8), `supply` (u64)
+    ///   - `mintAuthority`: a base58 pubkey, or the literal string "null" to clear it
+    ///   - `confidential`: writes the Token-2022 `ConfidentialTransferMint` extension
+    ///     (`authority`, `auditorElgamalPubkey`, `autoApproveNewAccounts`, default
+    ///     true), producing the confidential-capable mint `surfnet_setTokenAccount`'s
+    ///     `confidential` path needs. Requires `token_program` to be Token-2022, and
+    ///     merges onto an existing extension, so any other extension the mint carried is
+    ///     kept. Without it, an existing mint's extension bytes are preserved.
+    ///   - The account keeps its lamports, topped up to the rent floor of its new size.
+    /// - `token_program`: Optional token program id, defaulting to an existing mint's owner,
+    ///   or the SPL Token program for a new mint. Refused when it differs from the owner.
+    ///
+    /// ## Returns
+    /// A `RpcResponse<()>` indicating whether the mint update was successful.
+    ///
+    /// ### Example Request (a confidential mint with an auditor)
+    /// ```json
+    /// {
+    ///   "jsonrpc": "2.0",
+    ///   "id": 1,
+    ///   "method": "surfnet_setMint",
+    ///   "params": [
+    ///     "mint_pubkey",
+    ///     { "decimals": 6, "confidential": {
+    ///         "authority": "authority_pubkey",
+    ///         "auditorElgamalPubkey": "<base58, 32 bytes>"
+    ///     } },
+    ///     "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+    ///   ]
+    /// }
+    /// ```
+    ///
+    /// # See Also
+    /// - `surfnet_setTokenAccount`, `surfnet_getConfidentialBalance`
+    #[rpc(meta, name = "surfnet_setMint")]
+    fn set_mint(
+        &self,
+        meta: Self::Metadata,
+        mint: String,
+        update: MintUpdate,
         token_program: Option<String>,
     ) -> BoxFuture<Result<RpcResponse<()>>>;
 
@@ -1437,10 +1515,13 @@ pub trait SurfnetCheatcodes {
     ///     - `fetchBeforeUse`: If true, fetch fresh account data just before transaction execution (useful for price feeds, oracle updates, and dynamic balances)
     ///     - `account`: Account address (either `{ "pubkey": "..." }` or `{ "pda": { "programId": "...", "seeds": [...] } }`)
     ///   - `tags`: Array of tags for categorization
-    /// - `slot` (optional): The base slot from which relative slot offsets are calculated. If omitted, uses the current slot.
+    /// - `slot` (optional): The base slot from which relative slot offsets are calculated. If omitted, the next slot the surfnet produces. A base slot that is already produced is rejected with InvalidParams.
     ///
     /// ## Returns
     /// A `RpcResponse<()>` indicating whether the Scenario registration was successful.
+    ///
+    /// Overrides are applied when the surfnet produces their slot; nothing is applied during this call.
+    /// `surfnet_timeTravel` produces only the next slot before it jumps, so overrides scheduled in the slots it skips are never applied; step one slot at a time.
     ///
     /// ## Example Request (with slot)
     /// ```json
@@ -1473,7 +1554,7 @@ pub trait SurfnetCheatcodes {
     ///       ],
     ///       "tags": ["defi", "price-feed"]
     ///     },
-    ///     355684457
+    ///     355684458
     ///   ]
     /// }
     /// ```
@@ -1774,7 +1855,8 @@ impl SurfnetCheatcodes for SurfnetCheatcodesRpc {
             Err(e) => return e.into(),
         };
 
-        let is_native_mint = mint == spl_token_interface::native_mint::id();
+        let is_native_mint = mint == spl_token_interface::native_mint::id()
+            || mint == spl_token_2022_interface::native_mint::id();
         let token_amount = update.amount.unwrap_or(0);
 
         let token_program_id = match some_token_program_str {
@@ -1894,13 +1976,20 @@ impl SurfnetCheatcodes for SurfnetCheatcodesRpc {
                 // Wrapped SOL backs the post-update amount with lamports on top
                 // of the rent floor for the account's actual size, extensions
                 // included.
-                let lamports = is_native_mint.then(|| {
-                    svm_locker.with_svm_reader(|svm_reader| {
-                        svm_reader
-                            .inner
-                            .minimum_balance_for_rent_exemption(data.len())
-                    }) + token_account_data.amount()
-                });
+                let lamports = is_native_mint
+                    .then(|| {
+                        svm_locker
+                            .with_svm_reader(|svm_reader| {
+                                svm_reader
+                                    .inner
+                                    .minimum_balance_for_rent_exemption(data.len())
+                            })
+                            .checked_add(token_account_data.amount())
+                            .ok_or_else(|| {
+                                Error::invalid_params("Native token balance overflows lamports")
+                            })
+                    })
+                    .transpose()?;
                 (data, lamports)
             };
 
@@ -1913,6 +2002,124 @@ impl SurfnetCheatcodes for SurfnetCheatcodesRpc {
                 Ok(())
             })?;
             svm_locker.apply_account_update(token_account, AccountUpdatePolicy::Authoritative)?;
+
+            Ok(cheatcode_response(slot, ()))
+        })
+    }
+
+    fn set_mint(
+        &self,
+        meta: Self::Metadata,
+        mint_str: String,
+        update: MintUpdate,
+        some_token_program_str: Option<String>,
+    ) -> BoxFuture<Result<RpcResponse<()>>> {
+        let mint = match verify_pubkey(&mint_str) {
+            Ok(res) => res,
+            Err(e) => return e.into(),
+        };
+
+        let requested_token_program = match some_token_program_str {
+            Some(token_program_str) => match verify_pubkey(&token_program_str) {
+                Ok(res) => Some(res),
+                Err(e) => return e.into(),
+            },
+            None => None,
+        };
+        let new_mint_token_program =
+            requested_token_program.unwrap_or_else(spl_token_interface::id);
+
+        let SurfnetRpcContext {
+            svm_locker,
+            remote_ctx,
+        } = match meta.get_rpc_context(CommitmentConfig::confirmed()) {
+            Ok(res) => res,
+            Err(e) => return e.into(),
+        };
+
+        Box::pin(async move {
+            let confidential = update.confidential.clone();
+
+            let SvmAccessContext {
+                slot,
+                inner: mut mint_account,
+                ..
+            } = svm_locker
+                .get_account(
+                    &remote_ctx,
+                    &mint,
+                    Some(Box::new(move |_| {
+                        GetAccountResult::FoundAccount(
+                            mint,
+                            Account {
+                                lamports: 0,
+                                owner: new_mint_token_program,
+                                executable: false,
+                                rent_epoch: 0,
+                                data: MintAccount::new(&new_mint_token_program).pack_into_vec(),
+                            },
+                            AccountSource::Generated,
+                        )
+                    })),
+                )
+                .await?;
+
+            let token_program_id = mint_account.clone().map_account()?.owner;
+            if token_program_id != spl_token_interface::id()
+                && token_program_id != spl_token_2022_interface::id()
+            {
+                return Err(Error::invalid_params(format!(
+                    "mint {mint} is owned by {token_program_id}, which is neither the SPL Token nor the Token-2022 program"
+                )));
+            }
+            if let Some(requested) =
+                requested_token_program.filter(|requested| *requested != token_program_id)
+            {
+                return Err(Error::invalid_params(format!(
+                    "mint {mint} is owned by {token_program_id}, not the requested token program {requested}"
+                )));
+            }
+            if confidential.is_some() && token_program_id != spl_token_2022_interface::id() {
+                return Err(Error::invalid_params(
+                    "confidential transfer mints require the Token-2022 program (set tokenProgram to the Token-2022 program id)".to_string(),
+                ));
+            }
+
+            let mut mint_data = MintAccount::unpack(mint_account.expected_data())
+                .map_err(|e| Error::invalid_params(format!("Failed to unpack mint data: {}", e)))?;
+
+            update.apply(&mut mint_data)?;
+
+            let final_mint_bytes = if let Some(conf) = &confidential {
+                let base = match &mint_data {
+                    MintAccount::SplToken2022(base) => *base,
+                    MintAccount::SplToken(_) => {
+                        return Err(Error::invalid_params(
+                            "confidential transfer mints require the Token-2022 program"
+                                .to_string(),
+                        ));
+                    }
+                };
+                build_confidential_mint_data(mint_account.expected_data(), &base, conf)
+                    .map_err(Error::invalid_params)?
+            } else {
+                mint_data
+                    .pack_into_preserving_extensions(mint_account.expected_data())
+                    .map_err(|e| Error::invalid_params(format!("Failed to pack mint data: {e}")))?
+            };
+
+            let rent_floor = svm_locker.with_svm_reader(|svm_reader| {
+                svm_reader
+                    .inner
+                    .minimum_balance_for_rent_exemption(final_mint_bytes.len())
+            });
+
+            mint_account.apply_update(|account| {
+                account.lamports = account.lamports.max(rent_floor);
+                account.data = final_mint_bytes.clone();
+                Ok(())
+            })?;
+            svm_locker.apply_account_update(mint_account, AccountUpdatePolicy::Authoritative)?;
 
             Ok(cheatcode_response(slot, ()))
         })
@@ -1968,10 +2175,10 @@ impl SurfnetCheatcodes for SurfnetCheatcodesRpc {
         config: Option<RpcProfileResultConfig>,
     ) -> BoxFuture<Result<RpcResponse<UiKeyedProfileResult>>> {
         Box::pin(async move {
-            let (_, transaction) = decode_and_deserialize::<VersionedTransaction>(
+            let transaction = into_versioned_transaction(decode_transaction(
                 transaction_data_b64,
                 solana_transaction_status::TransactionBinaryEncoding::Base64,
-            )?;
+            )?);
 
             let SurfnetRpcContext {
                 svm_locker,
@@ -2534,37 +2741,14 @@ impl SurfnetCheatcodes for SurfnetCheatcodesRpc {
         scenario: Scenario,
         slot: Option<Slot>,
     ) -> BoxFuture<Result<RpcResponse<()>>> {
-        let SurfnetRpcContext {
-            svm_locker,
-            remote_ctx,
-        } = match meta.get_rpc_context(CommitmentConfig::confirmed()) {
-            Ok(res) => res,
-            Err(e) => return e.into(),
-        };
+        let SurfnetRpcContext { svm_locker, .. } =
+            match meta.get_rpc_context(CommitmentConfig::confirmed()) {
+                Ok(res) => res,
+                Err(e) => return e.into(),
+            };
 
         Box::pin(async move {
-            // Get the base slot for registration (either provided or current)
-            let base_slot = slot.unwrap_or_else(|| svm_locker.get_latest_absolute_slot());
-
-            // Register the scenario with explicit base slot
-            svm_locker
-                .register_scenario(scenario, Some(base_slot))
-                .map_err(|e| jsonrpc_core::Error {
-                    code: jsonrpc_core::ErrorCode::InternalError,
-                    message: format!("Failed to register scenario: {}", e),
-                    data: None,
-                })?;
-
-            // Immediately materialize overrides for the BASE slot (not current slot)
-            // This ensures slot 0's override is applied right away
-            svm_locker
-                .materialize_overrides_for_slot(&remote_ctx, base_slot)
-                .await
-                .map_err(|e| jsonrpc_core::Error {
-                    code: jsonrpc_core::ErrorCode::InternalError,
-                    message: format!("Failed to materialize initial overrides: {}", e),
-                    data: None,
-                })?;
+            svm_locker.register_scenario(scenario, slot)?;
 
             Ok(cheatcode_response(
                 svm_locker.get_latest_absolute_slot(),
@@ -2600,7 +2784,11 @@ mod tests {
 
     use super::*;
     use crate::{
-        rpc::surfnet_cheatcodes::SurfnetCheatcodesRpc, tests::helpers::TestSetup,
+        rpc::surfnet_cheatcodes::SurfnetCheatcodesRpc,
+        tests::helpers::{
+            TestSetup, UNHEALTHY_OFFSET, UNSANITARY_TRANSACTION_ERROR, scheduled_override_fixture,
+            unsanitary_transactions,
+        },
         types::confidential_key_signature,
     };
 
@@ -5519,6 +5707,185 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_token_2022_native_mint_amount_is_backed_by_lamports() {
+        use spl_token_2022_interface::{
+            extension::StateWithExtensions,
+            instruction::close_account,
+            state::{Account as Token2022Account, Mint as Token2022Mint},
+        };
+
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let owner = Keypair::new();
+        let recipient = Pubkey::new_unique();
+        let mint = spl_token_2022_interface::native_mint::id();
+        let token_program = spl_token_2022_interface::id();
+        let wrapped = 1_000_000_000;
+
+        let mut mint_data = vec![0; Token2022Mint::LEN];
+        Token2022Mint {
+            decimals: spl_token_2022_interface::native_mint::DECIMALS,
+            is_initialized: true,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut mint_data);
+        let mint_rent = client.context.svm_locker.with_svm_reader(|svm| {
+            svm.inner
+                .minimum_balance_for_rent_exemption(mint_data.len())
+        });
+        set_account(
+            &client,
+            &mint,
+            &Account {
+                lamports: mint_rent,
+                data: mint_data,
+                owner: token_program,
+                executable: false,
+                rent_epoch: 0,
+            },
+        );
+        client
+            .context
+            .svm_locker
+            .airdrop(&owner.pubkey(), 1_000_000_000)
+            .unwrap()
+            .unwrap();
+
+        client
+            .rpc
+            .set_token_account(
+                Some(client.context.clone()),
+                owner.pubkey().to_string(),
+                mint.to_string(),
+                TokenAccountUpdate {
+                    amount: Some(wrapped),
+                    ..Default::default()
+                },
+                Some(token_program.to_string()),
+            )
+            .await
+            .unwrap();
+
+        let ata =
+            get_associated_token_address_with_program_id(&owner.pubkey(), &mint, &token_program);
+        let account = client
+            .context
+            .svm_locker
+            .with_svm_reader(|svm| svm.inner.get_account(&ata).unwrap().unwrap());
+        let state = StateWithExtensions::<Token2022Account>::unpack(&account.data).unwrap();
+        let rent = client.context.svm_locker.with_svm_reader(|svm| {
+            svm.inner
+                .minimum_balance_for_rent_exemption(account.data.len())
+        });
+        assert_eq!(state.base.amount, wrapped);
+        assert_eq!(state.base.is_native, COption::Some(rent));
+        assert_eq!(account.lamports, rent + wrapped);
+
+        let instruction = close_account(
+            &token_program,
+            &ata,
+            &recipient,
+            &owner.pubkey(),
+            &[&owner.pubkey()],
+        )
+        .unwrap();
+        let blockhash = client
+            .context
+            .svm_locker
+            .with_svm_reader(|svm| svm.latest_blockhash());
+        let transaction = Transaction::new_signed_with_payer(
+            &[instruction],
+            Some(&owner.pubkey()),
+            &[&owner],
+            blockhash,
+        );
+        let close_result = client
+            .context
+            .svm_locker
+            .with_svm_writer(|svm| svm.send_transaction(transaction.into(), false, false));
+        assert!(
+            close_result.is_ok(),
+            "a funded Token-2022 wrapped SOL ATA should unwrap: {close_result:?}"
+        );
+        let received = client
+            .context
+            .svm_locker
+            .with_svm_reader(|svm| svm.inner.get_account(&recipient).unwrap().unwrap().lamports);
+        assert_eq!(received, rent + wrapped);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_token_2022_native_mint_update_rejects_lamport_overflow() {
+        use spl_token_2022_interface::{
+            extension::StateWithExtensions,
+            state::{Account as Token2022Account, Mint as Token2022Mint},
+        };
+
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let owner = Pubkey::new_unique();
+        let mint = spl_token_2022_interface::native_mint::id();
+        let token_program = spl_token_2022_interface::id();
+        let wrapped = 1_000_000_000;
+
+        let mut mint_data = vec![0; Token2022Mint::LEN];
+        Token2022Mint {
+            decimals: spl_token_2022_interface::native_mint::DECIMALS,
+            is_initialized: true,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut mint_data);
+        let mint_rent = client.context.svm_locker.with_svm_reader(|svm| {
+            svm.inner
+                .minimum_balance_for_rent_exemption(mint_data.len())
+        });
+        set_account(
+            &client,
+            &mint,
+            &Account {
+                lamports: mint_rent,
+                data: mint_data,
+                owner: token_program,
+                executable: false,
+                rent_epoch: 0,
+            },
+        );
+
+        let set_amount = |amount| {
+            client.rpc.set_token_account(
+                Some(client.context.clone()),
+                owner.to_string(),
+                mint.to_string(),
+                TokenAccountUpdate {
+                    amount: Some(amount),
+                    ..Default::default()
+                },
+                Some(token_program.to_string()),
+            )
+        };
+        set_amount(wrapped).await.unwrap();
+        let err = set_amount(u64::MAX)
+            .await
+            .expect_err("an amount that overflows lamports must be rejected");
+        assert!(
+            err.to_string()
+                .contains("Native token balance overflows lamports"),
+            "unexpected error: {err}"
+        );
+
+        let ata = get_associated_token_address_with_program_id(&owner, &mint, &token_program);
+        let account = client
+            .context
+            .svm_locker
+            .with_svm_reader(|svm| svm.inner.get_account(&ata).unwrap().unwrap());
+        let state = StateWithExtensions::<Token2022Account>::unpack(&account.data).unwrap();
+        let rent = client.context.svm_locker.with_svm_reader(|svm| {
+            svm.inner
+                .minimum_balance_for_rent_exemption(account.data.len())
+        });
+        assert_eq!(state.base.amount, wrapped);
+        assert_eq!(account.lamports, rent + wrapped);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn test_set_token_2022_fee_mint_supports_real_transfer() {
         use spl_token_2022_interface::{
             extension::{
@@ -6031,6 +6398,517 @@ mod tests {
         assert_eq!(result.pending_balance_credit_counter, 0);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_mint_writes_confidential_transfer_extension() {
+        use bytemuck::bytes_of;
+        use solana_zk_sdk::encryption::elgamal::ElGamalKeypair;
+        use solana_zk_sdk_pod::encryption::elgamal::PodElGamalPubkey;
+        use spl_token_2022_interface::extension::{
+            BaseStateWithExtensions, StateWithExtensions,
+            confidential_transfer::ConfidentialTransferMint,
+        };
+        use surfpool_types::types::ConfidentialTransferMintUpdate;
+
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let mint = Keypair::new();
+        let authority = Keypair::new();
+        let auditor = PodElGamalPubkey::from(ElGamalKeypair::new_rand().pubkey_owned());
+
+        client
+            .rpc
+            .set_mint(
+                Some(client.context.clone()),
+                mint.pubkey().to_string(),
+                MintUpdate {
+                    decimals: Some(6),
+                    confidential: Some(ConfidentialTransferMintUpdate {
+                        authority: Some(Some(authority.pubkey().to_string())),
+                        auditor_elgamal_pubkey: Some(Some(
+                            bs58::encode(bytes_of(&auditor)).into_string(),
+                        )),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                Some(spl_token_2022_interface::id().to_string()),
+            )
+            .await
+            .expect("set_mint should succeed");
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(account.owner, spl_token_2022_interface::id());
+
+        let state =
+            StateWithExtensions::<spl_token_2022_interface::state::Mint>::unpack(&account.data)
+                .expect("mint should unpack with extensions");
+        let ext = state
+            .get_extension::<ConfidentialTransferMint>()
+            .expect("confidential mint extension should be present");
+
+        assert_eq!(state.base.decimals, 6);
+        assert_eq!(bytes_of(&ext.authority), authority.pubkey().as_ref());
+        assert_eq!(bytes_of(&ext.auditor_elgamal_pubkey), bytes_of(&auditor));
+        assert!(
+            bool::from(ext.auto_approve_new_accounts),
+            "new accounts should be auto-approved by default"
+        );
+
+        for token_program in [None, Some(spl_token_interface::id().to_string())] {
+            let mint = Keypair::new();
+            let error = client
+                .rpc
+                .set_mint(
+                    Some(client.context.clone()),
+                    mint.pubkey().to_string(),
+                    MintUpdate {
+                        confidential: Some(ConfidentialTransferMintUpdate::default()),
+                        ..Default::default()
+                    },
+                    token_program,
+                )
+                .await
+                .expect_err("a confidential mint outside Token-2022 should be refused");
+            assert_eq!(error.code, jsonrpc_core::ErrorCode::InvalidParams);
+
+            let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+                svm_reader.inner.get_account(&mint.pubkey()).unwrap()
+            });
+            assert!(account.is_none(), "the refused mint should not be written");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_mint_writes_plain_spl_token_mint() {
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let mint = Keypair::new();
+        let mint_authority = Keypair::new();
+
+        client
+            .rpc
+            .set_mint(
+                Some(client.context.clone()),
+                mint.pubkey().to_string(),
+                MintUpdate {
+                    decimals: Some(9),
+                    mint_authority: Some(SetSomeAccount::Account(
+                        mint_authority.pubkey().to_string(),
+                    )),
+                    supply: Some(1_000),
+                    confidential: None,
+                },
+                None,
+            )
+            .await
+            .expect("set_mint should succeed");
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(account.owner, spl_token_interface::id());
+        assert_eq!(account.data.len(), Mint::LEN);
+
+        let (decimals, supply, authority) = match MintAccount::unpack(&account.data)
+            .expect("mint should unpack")
+        {
+            MintAccount::SplToken2022(base) => (base.decimals, base.supply, base.mint_authority),
+            MintAccount::SplToken(base) => (base.decimals, base.supply, base.mint_authority),
+        };
+        assert_eq!(decimals, 9);
+        assert_eq!(supply, 1_000);
+        assert_eq!(authority, COption::Some(mint_authority.pubkey()));
+    }
+
+    const TRANSFER_FEE_MINT_LAMPORTS: u64 = 10_000_000_000;
+
+    /// Seeds a Token-2022 mint carrying a transfer-fee config and more lamports
+    /// than its rent floor, and returns its data length.
+    fn set_transfer_fee_mint(client: &TestSetup<SurfnetCheatcodesRpc>, mint: &Pubkey) -> usize {
+        use spl_token_2022_interface::extension::{
+            BaseStateWithExtensionsMut, ExtensionType, StateWithExtensionsMut,
+            transfer_fee::TransferFeeConfig,
+        };
+
+        let mint_len = ExtensionType::try_calculate_account_len::<
+            spl_token_2022_interface::state::Mint,
+        >(&[ExtensionType::TransferFeeConfig])
+        .unwrap();
+        let mut data = vec![0u8; mint_len];
+        let mut state =
+            StateWithExtensionsMut::<spl_token_2022_interface::state::Mint>::unpack_uninitialized(
+                &mut data,
+            )
+            .expect("mint buffer should initialize");
+        state.base = spl_token_2022_interface::state::Mint {
+            decimals: 2,
+            is_initialized: true,
+            ..Default::default()
+        };
+        state.pack_base();
+        state.init_account_type().unwrap();
+        state.init_extension::<TransferFeeConfig>(false).unwrap();
+
+        set_account(
+            client,
+            mint,
+            &Account {
+                lamports: TRANSFER_FEE_MINT_LAMPORTS,
+                data,
+                owner: spl_token_2022_interface::id(),
+                executable: false,
+                rent_epoch: 0,
+            },
+        );
+        mint_len
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_mint_preserves_existing_extensions() {
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let mint = Keypair::new();
+        let mint_len = set_transfer_fee_mint(&client, &mint.pubkey());
+
+        client
+            .rpc
+            .set_mint(
+                Some(client.context.clone()),
+                mint.pubkey().to_string(),
+                MintUpdate {
+                    decimals: Some(4),
+                    ..Default::default()
+                },
+                Some(spl_token_2022_interface::id().to_string()),
+            )
+            .await
+            .expect("set_mint should succeed");
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(account.data.len(), mint_len);
+        assert_eq!(account.lamports, TRANSFER_FEE_MINT_LAMPORTS);
+        assert_eq!(MintAccount::unpack(&account.data).unwrap().decimals(), 4);
+        assert!(
+            mint_has_transfer_fee_config(&account.data),
+            "patching the base must leave the extension tail intact"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_mint_merges_partial_confidential_update() {
+        use bytemuck::bytes_of;
+        use solana_zk_sdk::encryption::elgamal::ElGamalKeypair;
+        use solana_zk_sdk_pod::encryption::elgamal::PodElGamalPubkey;
+        use spl_token_2022_interface::extension::{
+            BaseStateWithExtensions, StateWithExtensions,
+            confidential_transfer::ConfidentialTransferMint,
+        };
+        use surfpool_types::types::ConfidentialTransferMintUpdate;
+
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let mint = Keypair::new();
+        let new_authority = Keypair::new();
+        let auditor = PodElGamalPubkey::from(ElGamalKeypair::new_rand().pubkey_owned());
+        set_transfer_fee_mint(&client, &mint.pubkey());
+
+        for confidential in [
+            ConfidentialTransferMintUpdate {
+                authority: Some(Some(Keypair::new().pubkey().to_string())),
+                auditor_elgamal_pubkey: Some(Some(bs58::encode(bytes_of(&auditor)).into_string())),
+                auto_approve_new_accounts: Some(false),
+            },
+            ConfidentialTransferMintUpdate {
+                authority: Some(Some(new_authority.pubkey().to_string())),
+                ..Default::default()
+            },
+        ] {
+            client
+                .rpc
+                .set_mint(
+                    Some(client.context.clone()),
+                    mint.pubkey().to_string(),
+                    MintUpdate {
+                        confidential: Some(confidential),
+                        ..Default::default()
+                    },
+                    Some(spl_token_2022_interface::id().to_string()),
+                )
+                .await
+                .expect("set_mint should succeed");
+        }
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        let state =
+            StateWithExtensions::<spl_token_2022_interface::state::Mint>::unpack(&account.data)
+                .expect("mint should unpack with extensions");
+        let ext = state
+            .get_extension::<ConfidentialTransferMint>()
+            .expect("confidential mint extension should be present");
+        assert_eq!(bytes_of(&ext.authority), new_authority.pubkey().as_ref());
+        assert_eq!(bytes_of(&ext.auditor_elgamal_pubkey), bytes_of(&auditor));
+        assert!(!bool::from(ext.auto_approve_new_accounts));
+        assert!(mint_has_transfer_fee_config(&account.data));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_mint_null_clears_confidential_authority_and_auditor() {
+        use bytemuck::bytes_of;
+        use solana_zk_sdk::encryption::elgamal::ElGamalKeypair;
+        use solana_zk_sdk_pod::encryption::elgamal::PodElGamalPubkey;
+        use spl_token_2022_interface::extension::{
+            BaseStateWithExtensions, StateWithExtensions,
+            confidential_transfer::ConfidentialTransferMint,
+        };
+
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let mint = Keypair::new();
+        let auditor = PodElGamalPubkey::from(ElGamalKeypair::new_rand().pubkey_owned());
+
+        for confidential in [
+            serde_json::json!({
+                "authority": Keypair::new().pubkey().to_string(),
+                "auditorElgamalPubkey": bs58::encode(bytes_of(&auditor)).into_string(),
+            }),
+            serde_json::json!({ "authority": null, "auditorElgamalPubkey": null }),
+        ] {
+            client
+                .rpc
+                .set_mint(
+                    Some(client.context.clone()),
+                    mint.pubkey().to_string(),
+                    serde_json::from_value(serde_json::json!({ "confidential": confidential }))
+                        .unwrap(),
+                    Some(spl_token_2022_interface::id().to_string()),
+                )
+                .await
+                .expect("set_mint should succeed");
+        }
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        let state =
+            StateWithExtensions::<spl_token_2022_interface::state::Mint>::unpack(&account.data)
+                .expect("mint should unpack with extensions");
+        let ext = state
+            .get_extension::<ConfidentialTransferMint>()
+            .expect("confidential mint extension should be present");
+        assert_eq!(bytes_of(&ext.authority), &[0u8; 32]);
+        assert_eq!(bytes_of(&ext.auditor_elgamal_pubkey), &[0u8; 32]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_set_mint_resolves_token_program_from_the_mint_owner() {
+        use spl_token_2022_interface::extension::{
+            BaseStateWithExtensions, StateWithExtensions,
+            confidential_transfer::ConfidentialTransferMint,
+        };
+        use surfpool_types::types::ConfidentialTransferMintUpdate;
+
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let mint = Keypair::new();
+        let data = MintAccount::new(&spl_token_interface::id()).pack_into_vec();
+        set_account(
+            &client,
+            &mint.pubkey(),
+            &Account {
+                lamports: TRANSFER_FEE_MINT_LAMPORTS,
+                data: data.clone(),
+                owner: Pubkey::new_unique(),
+                executable: false,
+                rent_epoch: 0,
+            },
+        );
+
+        let error = client
+            .rpc
+            .set_mint(
+                Some(client.context.clone()),
+                mint.pubkey().to_string(),
+                MintUpdate {
+                    decimals: Some(4),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .expect_err("a mint owned by neither token program should be refused");
+        assert_eq!(error.code, jsonrpc_core::ErrorCode::InvalidParams);
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(account.data, data);
+
+        let mint = Keypair::new();
+        set_transfer_fee_mint(&client, &mint.pubkey());
+
+        let error = client
+            .rpc
+            .set_mint(
+                Some(client.context.clone()),
+                mint.pubkey().to_string(),
+                MintUpdate {
+                    decimals: Some(4),
+                    ..Default::default()
+                },
+                Some(spl_token_interface::id().to_string()),
+            )
+            .await
+            .expect_err("a token program other than the mint's owner should be refused");
+        assert_eq!(error.code, jsonrpc_core::ErrorCode::InvalidParams);
+        assert!(error.message.contains("owned by"), "got: {}", error.message);
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(MintAccount::unpack(&account.data).unwrap().decimals(), 2);
+
+        client
+            .rpc
+            .set_mint(
+                Some(client.context.clone()),
+                mint.pubkey().to_string(),
+                MintUpdate {
+                    confidential: Some(ConfidentialTransferMintUpdate::default()),
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .expect("an omitted token program should resolve to the mint's owner");
+
+        let account = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .get_account(&mint.pubkey())
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(account.owner, spl_token_2022_interface::id());
+        let state =
+            StateWithExtensions::<spl_token_2022_interface::state::Mint>::unpack(&account.data)
+                .expect("mint should unpack with extensions");
+        assert!(state.get_extension::<ConfidentialTransferMint>().is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_confidential_mint_feeds_set_token_account() {
+        use bytemuck::bytes_of;
+        use solana_zk_sdk::encryption::elgamal::ElGamalKeypair;
+        use solana_zk_sdk_pod::encryption::elgamal::PodElGamalPubkey;
+        use surfpool_types::types::{
+            ConfidentialTransferAccountUpdate, ConfidentialTransferMintUpdate,
+        };
+
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let owner = Keypair::new();
+        let mint = Keypair::new();
+        let token_program = spl_token_2022_interface::id();
+        let auditor = PodElGamalPubkey::from(ElGamalKeypair::new_rand().pubkey_owned());
+
+        client
+            .rpc
+            .set_mint(
+                Some(client.context.clone()),
+                mint.pubkey().to_string(),
+                MintUpdate {
+                    decimals: Some(6),
+                    confidential: Some(ConfidentialTransferMintUpdate {
+                        auditor_elgamal_pubkey: Some(Some(
+                            bs58::encode(bytes_of(&auditor)).into_string(),
+                        )),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                Some(token_program.to_string()),
+            )
+            .await
+            .expect("set_mint should succeed");
+
+        let token_account = get_associated_token_address_with_program_id(
+            &owner.pubkey(),
+            &mint.pubkey(),
+            &token_program,
+        );
+        let keys = client
+            .rpc
+            .derive_confidential_keys(
+                Some(client.context.clone()),
+                confidential_key_signature(&owner, &token_account),
+            )
+            .expect("key derivation should succeed")
+            .value;
+
+        client
+            .rpc
+            .set_token_account(
+                Some(client.context.clone()),
+                owner.pubkey().to_string(),
+                mint.pubkey().to_string(),
+                TokenAccountUpdate {
+                    confidential: Some(ConfidentialTransferAccountUpdate {
+                        elgamal_pubkey: keys.elgamal_pubkey.clone(),
+                        aes_key: Some(keys.aes_key.clone()),
+                        amount: Some(4_200),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+                Some(token_program.to_string()),
+            )
+            .await
+            .expect("set_token_account should succeed");
+
+        let balance = client
+            .rpc
+            .get_confidential_balance(
+                Some(client.context.clone()),
+                token_account.to_string(),
+                ConfidentialBalanceKeys {
+                    aes_key: Some(keys.aes_key),
+                    elgamal_secret_key: Some(keys.elgamal_secret_key),
+                },
+            )
+            .await
+            .expect("get_confidential_balance should succeed")
+            .value;
+
+        assert_eq!(balance.available, Some(4_200));
+    }
+
     /// The pending balance is split across two ciphertexts to keep each within the
     /// u32 discrete-log decode range, so the recombination is only exercised by a
     /// value that spans both halves.
@@ -6211,6 +7089,143 @@ mod tests {
                 .await
                 .is_err(),
             "the wrong aesKey should fail rather than decrypt"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn profile_transaction_refuses_an_unsanitary_transaction() {
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let recent_blockhash = client
+            .context
+            .svm_locker
+            .with_svm_reader(|svm| svm.latest_blockhash());
+
+        for transaction in unsanitary_transactions(&Keypair::new(), recent_blockhash) {
+            let error = client
+                .rpc
+                .profile_transaction(
+                    Some(client.context.clone()),
+                    base64::engine::general_purpose::STANDARD
+                        .encode(bincode::serialize(&transaction).unwrap()),
+                    None,
+                    None,
+                )
+                .await
+                .expect_err("an unsanitary transaction must be refused");
+            assert_eq!(error.code, jsonrpc_core::ErrorCode::InvalidParams);
+            assert_eq!(error.message, UNSANITARY_TRANSACTION_ERROR);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_register_scenario_applies_overrides_when_the_next_slot_is_produced() {
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let (account_pubkey, instance) = client
+            .context
+            .svm_locker
+            .with_svm_writer(scheduled_override_fixture);
+        let account = || {
+            client.context.svm_locker.with_svm_reader(|svm_reader| {
+                svm_reader
+                    .inner
+                    .get_account(&account_pubkey)
+                    .unwrap()
+                    .unwrap()
+            })
+        };
+        let scheduled_slots = || {
+            client
+                .context
+                .svm_locker
+                .with_svm_reader(|svm_reader| svm_reader.scheduled_overrides.keys().unwrap())
+        };
+        let before = account();
+        let mut scenario = Scenario::new("next slot".to_string(), String::new());
+        scenario.add_override(instance);
+
+        let response = client
+            .rpc
+            .register_scenario(Some(client.context.clone()), scenario, None)
+            .await
+            .expect("registering without a slot should succeed");
+
+        assert_eq!(response.context.slot, 123);
+        assert_eq!(account(), before, "registering must not apply anything");
+        assert_eq!(scheduled_slots(), vec![124]);
+
+        client
+            .context
+            .svm_locker
+            .confirm_current_block(&None)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            &account().data[UNHEALTHY_OFFSET..UNHEALTHY_OFFSET + 16],
+            &1_234u128.to_le_bytes(),
+            "producing slot 124 applies its override"
+        );
+        assert!(scheduled_slots().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_register_scenario_rejects_a_produced_base_slot() {
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let (_, instance) = client
+            .context
+            .svm_locker
+            .with_svm_writer(scheduled_override_fixture);
+
+        for produced_slot in [123, 100] {
+            let mut scenario = Scenario::new("produced slot".to_string(), String::new());
+            scenario.add_override(instance.clone());
+
+            let error = client
+                .rpc
+                .register_scenario(Some(client.context.clone()), scenario, Some(produced_slot))
+                .await
+                .expect_err("a base slot that is already produced must be rejected");
+
+            assert_eq!(error.code, jsonrpc_core::ErrorCode::InvalidParams);
+            assert_eq!(
+                error.message,
+                format!("base slot {produced_slot} is already produced; the next slot is 124")
+            );
+        }
+        let scheduled_slots = client
+            .context
+            .svm_locker
+            .with_svm_reader(|svm_reader| svm_reader.scheduled_overrides.keys().unwrap());
+        assert!(scheduled_slots.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_register_scenario_rejects_a_relative_slot_that_overflows() {
+        let client = TestSetup::new(SurfnetCheatcodesRpc::empty());
+        let (_, instance) = client
+            .context
+            .svm_locker
+            .with_svm_writer(scheduled_override_fixture);
+        let mut scenario = Scenario::new("overflow".to_string(), String::new());
+        scenario.add_override(instance.clone());
+        let mut far = instance;
+        far.scenario_relative_slot = u64::MAX;
+        scenario.add_override(far);
+
+        let error = client
+            .rpc
+            .register_scenario(Some(client.context.clone()), scenario, None)
+            .await
+            .expect_err("a relative slot that overflows must be rejected");
+
+        assert_eq!(error.code, jsonrpc_core::ErrorCode::InvalidParams);
+        let scheduled_slots = client
+            .context
+            .svm_locker
+            .with_svm_reader(|svm_reader| svm_reader.scheduled_overrides.keys().unwrap());
+        assert!(
+            scheduled_slots.is_empty(),
+            "nothing may be scheduled when one override is rejected"
         );
     }
 }

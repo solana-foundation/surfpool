@@ -738,6 +738,61 @@
           }
         },
         {
+          "method": "surfnet_setMint",
+          "description": "A 'cheat code' method for developers to create or update a token mint in Surfpool. It sets decimals, mint authority and supply, and for Token-2022 can write the confidential-transfer mint extension (authority, auditor ElGamal key, auto-approve) via the `update.confidential` field without the real initialization instruction. Other extensions already on the mint are kept.",
+          "params": [
+            {
+              "name": "mint",
+              "type": "string",
+              "description": "The base-58 encoded public key of the token mint."
+            },
+            {
+              "name": "update",
+              "type": "object",
+              "description": "The `MintUpdate` struct containing the fields to set on the mint.",
+              "schema": {
+                "decimals": "Option<u8>",
+                "mintAuthority": "Option (base58 public key; omit to keep the current authority, or use the literal string \"null\" to clear it. JSON null does not clear it.)",
+                "supply": "Option<u64>",
+                "confidential": "Option<ConfidentialTransferMintUpdate> (Token-2022 only; writes the confidential-transfer mint extension. Fields: authority (Option<string | null>, base58; null removes it), auditorElgamalPubkey (Option<string | null>, 32 bytes base58/base64; null removes it), autoApproveNewAccounts (Option<bool>, default true). An omitted field keeps its current value.)"
+              }
+            },
+            {
+              "name": "token_program",
+              "type": "string",
+              "description": "Optional: The base-58 encoded address of the token program. Taken from the mint's owner when the mint exists; defaults to SPL Token program otherwise."
+            }
+          ],
+          "returns": "A `RpcResponse<()>` indicating whether the mint update was successful.",
+          "example": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "surfnet_setMint",
+            "params": [
+              "mint_pubkey",
+              {
+                "decimals": 6,
+                "supply": 1000000000
+              }
+            ]
+          },
+          "confidentialExample": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "surfnet_setMint",
+            "params": [
+              "mint_pubkey",
+              {
+                "confidential": {
+                  "auditorElgamalPubkey": "<base58, 32 bytes>",
+                  "autoApproveNewAccounts": true
+                }
+              },
+              "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+            ]
+          }
+        },
+        {
           "method": "surfnet_cloneProgramAccount",
           "description": "Clones a program account from a source to a destination program ID. Since a program account points to a program data account (a PDA), this method clones the program data account as well. It gets the source program and data accounts, calculates the destination program data address, points the destination program account to it, and copies the data.",
           "params": [
@@ -857,10 +912,11 @@
                       "id": "String (A unique identifier for this override instance)",
                       "templateId": "String (The identifier of the template this instance is based on)",
                       "values": "HashMap<String, serde_json::Value> (A hash map of field paths to override values. The field paths are a flat map to the account key being updated, from the IDL, using dot-notation to provide the path to the key. For example, to override a field 'amount' in an account 'myAccount', the path would be 'myAccount.amount'.)",
-                      "scenarioRelativeSlot": "u64 (Relative slot when this override should be applied (relative to scenario registration slot))",
+                      "scenarioRelativeSlot": "u64 (Slot offset from the base slot at which this override is applied)",
                       "label": "Option<String> (An optional label for this override instance)",
                       "enabled": "bool (Indicates whether this override instance is enabled)",
                       "fetchBeforeUse": "bool (Indicates whether to fetch the latest on-chain account data before applying overrides)",
+                      "keepAlive": "Option<Value> (Optional. Omit it to keep the template's keep-alive. [] turns keep-alive off for the account this override writes, from this slot on, including keep-alive that earlier overrides started. Only [] is supported; any other value acts as if the field were absent)",
                       "account": "AccountAddress (The account this override targets, as {\"pubkey\": \"<base-58 address>\"} or {\"pda\": {\"programId\": \"<base-58 program>\", \"seeds\": [ ... ]}})"
                     }
                   }
@@ -870,7 +926,7 @@
             {
               "name": "slot",
               "type": "Option<u64>",
-              "description": "The base slot from which relative slot offsets are calculated. If omitted, uses the current slot."
+              "description": "The base slot from which relative slot offsets are calculated. If omitted, the next slot the surfnet produces; a base slot that is already produced is rejected. Each override is applied when the surfnet produces its slot, the base slot plus its scenarioRelativeSlot; nothing is applied during this call. Before reading an overridden account, wait until getSlot with commitment processed reaches that slot. If the base slot was omitted, count from the response context slot plus one, which is never earlier than the base slot used."
             }
           ],
           "returns": "A `RpcResponse<()>` indicating whether the write was successful."
