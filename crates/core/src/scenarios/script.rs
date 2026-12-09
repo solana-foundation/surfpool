@@ -49,8 +49,9 @@
 //! The VM has `table`, `string`, `math` and `utf8` only: no `os`, `io`, `require`, `load`, and no
 //! `math.random`. So that a session replays the same, `pairs` visits keys in sorted order
 //! (numbers, then strings; other key types are an error) and `next` is gone: Lua's own order
-//! changes from run to run. A call that runs past the script's instruction limit, or a VM past
-//! [`MEMORY_LIMIT_BYTES`], is stopped, and what the call queued is dropped. What a call queues is
+//! changes from run to run. A call that runs past the script's instruction limit, makes more than
+//! [`PHOENIX_READS_MAX`] Phoenix reads, or takes its VM past [`MEMORY_LIMIT_BYTES`], is stopped,
+//! and what the call queued is dropped, even if the script catches the error. What a call queues is
 //! limited too: [`ACTIONS_MAX`] writes and overrides, and [`OUTPUT_LIMIT_BYTES`] of logs, account
 //! data and override values. A script whose calls fail [`MAX_CONSECUTIVE_FAILURES`] times in a
 //! row is disabled.
@@ -91,7 +92,7 @@ use crate::{
 pub const DEFAULT_INSTRUCTION_LIMIT: u64 = 10_000_000;
 /// How often the VM checks the limit, in instructions.
 const HOOK_EVERY: u32 = 1_000;
-/// The most Phoenix reads (`bbo`, `position`, `quote`) one call may make. A read runs a view
+/// The most Phoenix reads (`markets`, `bbo`, `position`, `quote`) one call may make. A read runs a view
 /// transaction on a copy of the surfnet, about 30 ms in a debug build, while the instruction
 /// limit counts only Lua: without its own limit, a loop of reads under the instruction limit
 /// could hold the surfnet's lock for minutes. 256 is two reads for each of the 115 markets
@@ -720,6 +721,8 @@ fn call_on_slot(
         phoenix.set(
             "markets",
             scope.create_function(|lua, ()| {
+                // Decoding every listed market is Rust work the instruction limit doesn't see.
+                budget.charge_read()?;
                 let exchange = exchange(svm)?;
                 let map = local_account(svm, &exchange.perp_asset_map).map_err(lua_error)?;
                 let markets = lua.create_table()?;
@@ -779,6 +782,8 @@ fn call_on_slot(
                     let trader = parse_pubkey(&trader)?;
                     let exchange = exchange(svm)?;
                     let market = market(svm, &exchange, &symbol)?;
+                    // A quote runs an order on the copy: it counts as a read like any view.
+                    budget.charge_read()?;
                     let mut guard = views.borrow_mut();
                     let sandbox = guard.get_or_insert_with(|| Sandbox::new(svm));
                     let quote = order_quote(sandbox, &exchange, &market, &trader, buy, lots)

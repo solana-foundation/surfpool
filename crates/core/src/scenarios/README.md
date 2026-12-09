@@ -108,8 +108,9 @@ end
   scheduled override's does.
 - **Limits.** No `os`, `io`, `require` or `load`; `ctx.random()` is seeded; `pairs` visits keys in
   sorted order, so a session replays the same. A call past its instruction limit (10 million by
-  default) or a VM past 64 MiB is stopped and applies nothing; 20 failed calls in a row disable
-  the script. A call queues at most 1,024 writes and overrides, and 64 MiB of logs, account data
+  default), past 256 Phoenix reads (each `markets`, `bbo`, `position` or `quote` call is one), or
+  a VM past 64 MiB is stopped and applies nothing, even when the script catches the error; 20
+  failed calls in a row disable the script. A call queues at most 1,024 writes and overrides, and 64 MiB of logs, account data
   and override values: one more is refused, an error the script can catch.
 - **All or nothing.** A scenario is refused whole: when a script does not load or an override's
   slot overflows, nothing of it is registered, and scripts already running under the same ids
