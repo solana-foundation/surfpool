@@ -64,7 +64,7 @@ use std::{
     str::FromStr,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
 };
 
@@ -91,6 +91,12 @@ use crate::{
 pub const DEFAULT_INSTRUCTION_LIMIT: u64 = 10_000_000;
 /// How often the VM checks the limit, in instructions.
 const HOOK_EVERY: u32 = 1_000;
+/// The most Phoenix reads (`bbo`, `position`, `quote`) one call may make. A read runs a view
+/// transaction on a copy of the surfnet, about 30 ms in a debug build, while the instruction
+/// limit counts only Lua: without its own limit, a loop of reads under the instruction limit
+/// could hold the surfnet's lock for minutes. 256 is two reads for each of the 115 markets
+/// Phoenix lists (December 2026), with room for more, and bounds a call's reads to seconds.
+pub const PHOENIX_READS_MAX: u32 = 256;
 /// The most memory one script's VM may hold.
 pub const MEMORY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 /// A script that fails this many calls in a row is disabled.
@@ -133,7 +139,7 @@ pub struct Loaded {
     script: ScenarioScript,
     lua: Lua,
     registered_at: Slot,
-    used: Arc<AtomicU64>,
+    budget: Arc<Budget>,
     rng: u64,
     consecutive_failures: u32,
     disabled: bool,
@@ -169,8 +175,8 @@ impl ScenarioScripts {
         let limit = script
             .instruction_limit
             .unwrap_or(DEFAULT_INSTRUCTION_LIMIT);
-        let used = Arc::new(AtomicU64::new(0));
-        let lua = new_vm(limit, used.clone()).map_err(script_error)?;
+        let budget = Arc::new(Budget::new(limit));
+        let lua = new_vm(budget.clone()).map_err(script_error)?;
         lua.load(&script.source)
             .set_name(format!("={}", script.name))
             .exec()
@@ -191,7 +197,7 @@ impl ScenarioScripts {
             script,
             lua,
             registered_at: slot,
-            used,
+            budget,
             consecutive_failures: 0,
             disabled: false,
         })
@@ -256,12 +262,18 @@ impl Loaded {
     }
 
     fn run(&mut self, svm: &SurfnetSvm, slot: Slot) -> ScriptRun {
-        self.used.store(0, Ordering::Relaxed);
+        self.budget.reset();
         let queue = Queue::default();
         let rng = Cell::new(self.rng);
         let elapsed = slot.saturating_sub(self.registered_at);
-        let result = call_on_slot(&self.lua, svm, slot, elapsed, &queue, &rng);
+        let result = call_on_slot(&self.lua, svm, slot, elapsed, &queue, &rng, &self.budget);
         self.rng = rng.get();
+        // Lua can catch the limit's error with `pcall` and return normally: whether the call ran
+        // past its limit is decided here, outside the VM.
+        let result = match self.budget.exceeded() {
+            true => Err(lua_error(self.budget.message())),
+            false => result,
+        };
         let mut run = ScriptRun {
             script_id: self.script.id.clone(),
             name: self.script.name.clone(),
@@ -473,8 +485,68 @@ fn lua_error(e: impl std::fmt::Display) -> mlua::Error {
     mlua::Error::RuntimeError(e.to_string())
 }
 
+/// One call's instruction budget, shared by the VM's hook and the reads that run outside it.
+struct Budget {
+    limit: u64,
+    used: AtomicU64,
+    /// Phoenix reads so far, against [`PHOENIX_READS_MAX`].
+    reads: AtomicU32,
+    /// Set once the call passes either limit, and never cleared until the next call: a script
+    /// that catches the error still has its call refused.
+    exceeded: AtomicBool,
+}
+
+impl Budget {
+    fn new(limit: u64) -> Self {
+        Self {
+            limit,
+            used: AtomicU64::new(0),
+            reads: AtomicU32::new(0),
+            exceeded: AtomicBool::new(false),
+        }
+    }
+
+    fn reset(&self) {
+        self.used.store(0, Ordering::Relaxed);
+        self.reads.store(0, Ordering::Relaxed);
+        self.exceeded.store(false, Ordering::Relaxed);
+    }
+
+    /// Counts one more Phoenix read, or refuses it once the call has made [`PHOENIX_READS_MAX`].
+    fn charge_read(&self) -> mlua::Result<()> {
+        let before = self.reads.fetch_add(1, Ordering::Relaxed);
+        if before >= PHOENIX_READS_MAX {
+            self.exceeded.store(true, Ordering::Relaxed);
+            return Err(lua_error(self.message()));
+        }
+        Ok(())
+    }
+
+    /// Counts `instructions` more, or refuses them when the call has passed its limit.
+    fn charge(&self, instructions: u64) -> mlua::Result<()> {
+        let before = self.used.fetch_add(instructions, Ordering::Relaxed);
+        if before.saturating_add(instructions) > self.limit {
+            self.exceeded.store(true, Ordering::Relaxed);
+            return Err(lua_error(self.message()));
+        }
+        Ok(())
+    }
+
+    fn exceeded(&self) -> bool {
+        self.exceeded.load(Ordering::Relaxed)
+    }
+
+    fn message(&self) -> String {
+        if self.reads.load(Ordering::Relaxed) > PHOENIX_READS_MAX {
+            format!("the call made more than its limit of {PHOENIX_READS_MAX} Phoenix reads")
+        } else {
+            format!("the call ran past its limit of {} instructions", self.limit)
+        }
+    }
+}
+
 /// A VM with the pure libraries only and an instruction budget per call.
-fn new_vm(limit: u64, used: Arc<AtomicU64>) -> mlua::Result<Lua> {
+fn new_vm(budget: Arc<Budget>) -> mlua::Result<Lua> {
     let lua = Lua::new_with(
         StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8,
         LuaOptions::default(),
@@ -502,14 +574,8 @@ fn new_vm(limit: u64, used: Arc<AtomicU64>) -> mlua::Result<Lua> {
     lua.set_hook(
         HookTriggers::new().every_nth_instruction(HOOK_EVERY),
         move |_lua, _debug| {
-            let total = used.fetch_add(u64::from(HOOK_EVERY), Ordering::Relaxed);
-            if total >= limit {
-                Err(lua_error(format!(
-                    "the call ran past its limit of {limit} instructions"
-                )))
-            } else {
-                Ok(VmState::Continue)
-            }
+            budget.charge(u64::from(HOOK_EVERY))?;
+            Ok(VmState::Continue)
         },
     );
     Ok(lua)
@@ -590,11 +656,14 @@ fn call_on_slot(
     elapsed: u64,
     queue: &Queue,
     rng: &Cell<u64>,
+    budget: &Budget,
 ) -> mlua::Result<()> {
     // Phoenix's views run on a copy of the VM. Copying it is most of what a read costs, and
     // views write nothing, so one copy serves every read of the call.
     let views: RefCell<Option<Sandbox>> = RefCell::new(None);
     let view = |instruction: &solana_instruction::Instruction| -> mlua::Result<Vec<u8>> {
+        // Counted before it runs: a read past the limit never starts.
+        budget.charge_read()?;
         views
             .borrow_mut()
             .get_or_insert_with(|| Sandbox::new(svm))
@@ -937,6 +1006,59 @@ mod tests {
         }
         assert!(run(&mut scripts, &svm, 1).disabled);
         assert!(scripts.run_slot(&svm, 1).is_empty());
+    }
+
+    /// Catching the limit's error in Lua doesn't save the call: it still applies nothing, and
+    /// still counts toward disabling the script.
+    #[test]
+    fn a_runaway_call_caught_with_pcall_still_applies_nothing() {
+        let mut scripts = ScenarioScripts::default();
+        let mut runaway = script(
+            r#"
+            function on_slot(ctx)
+              ctx.set_account("11111111111111111111111111111112", { lamports = 1 })
+              pcall(function() while true do end end)
+            end
+            "#,
+        );
+        runaway.instruction_limit = Some(50_000);
+        scripts.register(runaway, 0).unwrap();
+        let svm = svm();
+        let run_ = run(&mut scripts, &svm, 1);
+        assert!(run_.error.unwrap().contains("limit of 50000 instructions"));
+        assert!(run_.actions.is_empty(), "the queued write is dropped");
+        for _ in 1..MAX_CONSECUTIVE_FAILURES - 1 {
+            assert!(!run(&mut scripts, &svm, 1).disabled);
+        }
+        assert!(run(&mut scripts, &svm, 1).disabled);
+    }
+
+    /// The budget is charged and checked outside Lua, and starts over each call.
+    #[test]
+    fn the_budget_refuses_past_its_limit_until_the_next_call() {
+        let budget = Budget::new(1_000);
+        assert!(budget.charge(600).is_ok());
+        assert!(budget.charge(400).is_ok(), "exactly the limit is allowed");
+        assert!(!budget.exceeded());
+        assert!(budget.charge(1).is_err());
+        assert!(budget.exceeded());
+        assert!(
+            budget.charge(0).is_err(),
+            "once past, every charge is refused"
+        );
+        budget.reset();
+        assert!(!budget.exceeded());
+        assert!(budget.charge(1_000).is_ok());
+
+        for _ in 0..PHOENIX_READS_MAX {
+            assert!(budget.charge_read().is_ok());
+        }
+        assert!(!budget.exceeded(), "exactly the read limit is allowed");
+        let refused = budget.charge_read().unwrap_err().to_string();
+        assert!(refused.contains("Phoenix reads"), "{refused}");
+        assert!(budget.exceeded());
+        budget.reset();
+        assert!(budget.charge_read().is_ok(), "reads start over each call");
     }
 
     #[test]

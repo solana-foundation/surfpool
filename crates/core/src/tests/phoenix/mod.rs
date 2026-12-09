@@ -2796,6 +2796,17 @@ async fn a_script_reads_phoenix_as_hawkeye_reports_it() {
     )
     .unwrap();
     assert_eq!(guarded, ["false"]);
+
+    // A read runs a transaction, so reads have their own limit: a loop of them stops there, even
+    // caught with pcall, and the call applies nothing.
+    let looped = script_reads(
+        &locker,
+        r#"function on_slot(ctx)
+             pcall(function() for i = 1, 100000 do ctx.phoenix.bbo("SOL") end end)
+           end"#,
+    )
+    .unwrap_err();
+    assert!(looped.contains("Phoenix reads"), "{looped}");
 }
 
 /// The use a trading session has for a script: it owns the price path, a level per slot, and
