@@ -1037,9 +1037,12 @@ impl RpcConfig {
             ));
         }
         let unreserved = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~');
-        if let Some(bad) = secret.chars().find(|c| !unreserved(*c)) {
+        // The error names where, never what: the secret is not to reach a log, even in part.
+        if let Some(position) = secret.chars().position(|c| !unreserved(c)) {
             return Err(format!(
-                "the RPC secret path may only hold A-Z, a-z, 0-9, '-', '.', '_' and '~', not {bad:?}"
+                "the RPC secret path may only hold A-Z, a-z, 0-9, '-', '.', '_' and '~': \
+                 character {} is none of them",
+                position + 1
             ));
         }
         Ok(())
@@ -2946,12 +2949,15 @@ mod rpc_secret_path_tests {
                 .validate_secret_path()
                 .is_ok()
         );
-        for bad in ["", "a#b", "a?b", "a/b", "a%b", "a b", "é"] {
+        for (case, bad) in ["", "a#b", "a?b", "a/b", "a%b", "a b", "é"]
+            .iter()
+            .enumerate()
+        {
             assert!(
                 with_secret("127.0.0.1", Some(bad))
                     .validate_secret_path()
                     .is_err(),
-                "{bad:?}"
+                "bad secret #{case}"
             );
         }
         assert!(
