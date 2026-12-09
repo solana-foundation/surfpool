@@ -245,6 +245,7 @@ pub async fn handle_start_local_surfnet_command(
         runbook_progress_rx,
         simnet_commands_tx,
         breaker,
+        config.rpc.local_rpc_url(),
         sanitized_config,
         explorer_handle,
         ctx_cc,
@@ -286,6 +287,7 @@ async fn start_service(
     runbook_progress_rx: Vec<Receiver<BlockEvent>>,
     simnet_commands_tx: Sender<SimnetCommand>,
     breaker: Option<Keypair>,
+    breaker_rpc_url: String,
     sanitized_config: SanitizedConfig,
     explorer_handle: Option<ServerHandle>,
     _ctx: Context,
@@ -318,6 +320,7 @@ async fn start_service(
             runbook_progress_rx,
             displayed_url,
             breaker,
+            breaker_rpc_url,
             runloop_terminator,
             core_started_tx,
         )
