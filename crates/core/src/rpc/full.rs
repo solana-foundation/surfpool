@@ -6,7 +6,7 @@ use jsonrpc_derive::rpc;
 use litesvm::types::{FailedTransactionMetadata, SimulatedTransactionInfo, TransactionMetadata};
 use solana_account::ReadableAccount;
 use solana_account_decoder::{
-    UiAccount, parse_account_data::SplTokenAdditionalDataV2,
+    UiAccount, UiAccountEncoding, parse_account_data::SplTokenAdditionalDataV2,
     parse_token::token_amount_to_ui_amount_v3,
 };
 use solana_client::{
@@ -1986,6 +1986,20 @@ impl Full for SurfpoolFullRpc {
             return SurfpoolError::sig_verify_replace_recent_blockhash_collision().into();
         }
 
+        // Agave encodes each observed account in the encoding the caller asked for, and
+        // rejects the two it cannot produce. Without a request it uses base64.
+        let accounts_encoding = config
+            .accounts
+            .as_ref()
+            .and_then(|accounts| accounts.encoding)
+            .unwrap_or(UiAccountEncoding::Base64);
+        if matches!(
+            accounts_encoding,
+            UiAccountEncoding::Base58 | UiAccountEncoding::Binary
+        ) {
+            return Box::pin(async { Err(Error::invalid_params("base58 encoding not supported")) });
+        }
+
         let mut tx = match decode_rpc_versioned_transaction(data, config.encoding) {
             Ok(tx) => into_versioned_transaction(tx),
             Err(e) => return Box::pin(async move { Err(e) }),
@@ -2066,6 +2080,10 @@ impl Full for SurfpoolFullRpc {
                 Ok(tx_info) => {
                     let mut accounts = None;
                     if let Some(observed_accounts) = config.accounts {
+                        let account_config = RpcAccountInfoConfig {
+                            encoding: Some(accounts_encoding),
+                            ..Default::default()
+                        };
                         let mut ui_accounts = vec![];
                         for observed_pubkey in observed_accounts.addresses.iter() {
                             let mut ui_account = None;
@@ -2076,7 +2094,7 @@ impl Full for SurfpoolFullRpc {
                                             .account_to_rpc_keyed_account(
                                                 updated_pubkey,
                                                 account,
-                                                &RpcAccountInfoConfig::default(),
+                                                &account_config,
                                                 None,
                                             )
                                             .account,
@@ -3109,6 +3127,112 @@ mod tests {
             recent_blockhash,
         ));
         VersionedTransaction::try_new(msg, signers).unwrap()
+    }
+
+    #[test_case(UiAccountEncoding::Base58; "base58")]
+    #[test_case(UiAccountEncoding::Binary; "binary")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn simulate_transaction_refuses_account_encodings_agave_refuses(
+        encoding: UiAccountEncoding,
+    ) {
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let payer = Keypair::new();
+        let recipient = Pubkey::new_unique();
+        let blockhash = setup
+            .context
+            .svm_locker
+            .with_svm_reader(|svm| svm.latest_blockhash());
+        let ix = system_instruction::transfer(&payer.pubkey(), &recipient, 1);
+        let tx = build_legacy_transaction(&payer.pubkey(), &[&payer], &[ix], &blockhash);
+
+        let error = setup
+            .rpc
+            .simulate_transaction(
+                Some(setup.context),
+                bs58::encode(wincode::serialize(&tx).unwrap()).into_string(),
+                Some(RpcSimulateTransactionConfig {
+                    accounts: Some(RpcSimulateTransactionAccountsConfig {
+                        addresses: vec![recipient.to_string()],
+                        encoding: Some(encoding),
+                    }),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect_err("an encoding Agave refuses must not fall back to base64");
+
+        assert_eq!(error.code, jsonrpc_core::ErrorCode::InvalidParams);
+        assert_eq!(error.message, "base58 encoding not supported");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn simulate_transaction_honours_a_supported_account_encoding() {
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let payer = Keypair::new();
+        let recipient = Pubkey::new_unique();
+        let locker = setup.context.svm_locker.clone();
+        let recipient_data = vec![7u8; 64];
+        locker.with_svm_writer(|svm| {
+            svm.set_account(
+                &payer.pubkey(),
+                Account {
+                    lamports: LAMPORTS_PER_SOL,
+                    data: vec![],
+                    owner: system_program::id(),
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap();
+            svm.set_account(
+                &recipient,
+                Account {
+                    lamports: 2_000_000,
+                    data: recipient_data.clone(),
+                    owner: Pubkey::new_unique(),
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap();
+        });
+        let blockhash = locker.with_svm_reader(|svm| svm.latest_blockhash());
+        // Enough to leave the recipient rent exempt, so the transfer itself succeeds.
+        let ix = system_instruction::transfer(&payer.pubkey(), &recipient, 1_000_000);
+        let tx = build_legacy_transaction(&payer.pubkey(), &[&payer], &[ix], &blockhash);
+
+        let result = setup
+            .rpc
+            .simulate_transaction(
+                Some(setup.context),
+                bs58::encode(wincode::serialize(&tx).unwrap()).into_string(),
+                Some(RpcSimulateTransactionConfig {
+                    accounts: Some(RpcSimulateTransactionAccountsConfig {
+                        addresses: vec![recipient.to_string()],
+                        encoding: Some(UiAccountEncoding::Base64Zstd),
+                    }),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap()
+            .value;
+
+        let account = result
+            .accounts
+            .expect("the request named one address")
+            .remove(0)
+            .expect("the transfer creates the recipient");
+        assert!(
+            matches!(
+                &account.data,
+                UiAccountData::Binary(_, UiAccountEncoding::Base64Zstd)
+            ),
+            "requested encoding was ignored: got {:?}",
+            account.data
+        );
+        let decoded = account.to_account().expect("a base64+zstd account decodes");
+        assert_eq!(decoded.data, recipient_data);
     }
 
     #[test]
