@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     sync::Arc,
     time::SystemTime,
 };
@@ -438,28 +438,29 @@ impl SurfnetSvmLocker {
         let mut merged = Vec::with_capacity(remote.len() + local.len());
         for item in remote {
             let key = address(&item);
-            let answered_locally = listed.contains(key)
-                || offline.contains(key)
-                || key
-                    .parse::<Pubkey>()
-                    .ok()
-                    .and_then(|pubkey| svm_reader.inner.get_account_no_db(&pubkey))
-                    .is_some_and(|account| {
-                        indexed_by_owner
-                            .entry(account.owner)
-                            .or_insert_with(|| {
-                                svm_reader
-                                    .accounts_by_owner
-                                    .get(&account.owner.to_string())
-                                    .ok()
-                                    .flatten()
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .collect()
-                            })
-                            .contains(key)
-                    });
-            if !answered_locally {
+            if listed.contains(key) || offline.contains(key) {
+                continue;
+            }
+            let held = key
+                .parse::<Pubkey>()
+                .ok()
+                .and_then(|pubkey| svm_reader.inner.get_account_no_db(&pubkey));
+            let indexed = match held {
+                Some(account) => match indexed_by_owner.entry(account.owner) {
+                    Entry::Occupied(pubkeys) => pubkeys.into_mut(),
+                    Entry::Vacant(pubkeys) => pubkeys.insert(
+                        svm_reader
+                            .accounts_by_owner
+                            .get(&account.owner.to_string())?
+                            .unwrap_or_default()
+                            .into_iter()
+                            .collect(),
+                    ),
+                }
+                .contains(key),
+                None => false,
+            };
+            if !indexed {
                 merged.push(item);
             }
         }
