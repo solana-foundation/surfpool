@@ -416,6 +416,57 @@ impl SurfnetSvmLocker {
         ))
     }
 
+    /// Combines an account scan's datasource answer with its local one, read under the same
+    /// lock. The datasource's copy is dropped for an account this surfnet closed or marked
+    /// offline, or holds in LiteSVM and has indexed: the scan answers for those from local
+    /// state, and if the local account still matches the scan it is in `local` already.
+    /// Accounts LiteSVM loads at genesis are not indexed, so a scan can't list them locally and
+    /// the datasource's copy still stands in for them. Accounts garbage-collected out of LiteSVM
+    /// into the database are not checked.
+    fn merge_remote_scan<T>(
+        svm_reader: &SurfnetSvm,
+        remote: Vec<T>,
+        local: Vec<T>,
+        address: impl Fn(&T) -> &str,
+    ) -> SurfpoolResult<Vec<T>> {
+        if remote.is_empty() {
+            return Ok(local);
+        }
+        let offline: HashSet<String> = svm_reader.offline_accounts.keys()?.into_iter().collect();
+        let listed: HashSet<&str> = local.iter().map(&address).collect();
+        let mut indexed_by_owner: HashMap<Pubkey, HashSet<String>> = HashMap::new();
+        let mut merged = Vec::with_capacity(remote.len() + local.len());
+        for item in remote {
+            let key = address(&item);
+            let answered_locally = listed.contains(key)
+                || offline.contains(key)
+                || key
+                    .parse::<Pubkey>()
+                    .ok()
+                    .and_then(|pubkey| svm_reader.inner.get_account_no_db(&pubkey))
+                    .is_some_and(|account| {
+                        indexed_by_owner
+                            .entry(account.owner)
+                            .or_insert_with(|| {
+                                svm_reader
+                                    .accounts_by_owner
+                                    .get(&account.owner.to_string())
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or_default()
+                                    .into_iter()
+                                    .collect()
+                            })
+                            .contains(key)
+                    });
+            if !answered_locally {
+                merged.push(item);
+            }
+        }
+        merged.extend(local);
+        Ok(merged)
+    }
+
     /// Retrieves a local account from the SVM cache, returning a contextualized result.
     pub fn get_account_local(&self, pubkey: &Pubkey) -> SvmAccessContext<GetAccountResult> {
         self.with_contextualized_svm_reader(|svm_reader| {
@@ -3036,18 +3087,21 @@ impl SurfnetSvmLocker {
             self.get_token_accounts_by_owner_local_then_remote(owner, filter, remote_client, config)
                 .await
         } else {
-            self.get_token_accounts_by_owner_local(owner, filter, config)
+            self.get_token_accounts_by_owner_local(owner, filter, config, vec![])
         }
     }
 
+    /// The datasource's answer to the same scan, `datasource_accounts` (empty without a datasource), is
+    /// merged in under the read lock the local scan runs under.
     pub fn get_token_accounts_by_owner_local(
         &self,
         owner: Pubkey,
         filter: &TokenAccountsFilter,
         config: &RpcAccountInfoConfig,
+        datasource_accounts: Vec<RpcKeyedAccount>,
     ) -> SurfpoolContextualizedResult<Vec<RpcKeyedAccount>> {
         let result = self.with_contextualized_svm_reader(|svm_reader| {
-            svm_reader
+            let local_accounts = svm_reader
                 .get_parsed_token_accounts_by_owner(&owner)
                 .iter()
                 .filter_map(|(pubkey, token_account)| {
@@ -3075,7 +3129,10 @@ impl SurfnetSvmLocker {
                         })
                         .transpose()
                 })
-                .collect::<SurfpoolResult<Vec<_>>>()
+                .collect::<SurfpoolResult<Vec<_>>>()?;
+            Self::merge_remote_scan(svm_reader, datasource_accounts, local_accounts, |account| {
+                &account.pubkey
+            })
         });
         let SvmAccessContext {
             slot,
@@ -3098,36 +3155,11 @@ impl SurfnetSvmLocker {
         remote_client: &SurfnetRemoteClient,
         config: &RpcAccountInfoConfig,
     ) -> SurfpoolContextualizedResult<Vec<RpcKeyedAccount>> {
-        let SvmAccessContext {
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            inner: local_accounts,
-        } = self.get_token_accounts_by_owner_local(owner, filter, config)?;
-
         let remote_accounts = remote_client
             .get_token_accounts_by_owner(owner, filter, config)
             .await?;
 
-        let mut combined_accounts = remote_accounts;
-
-        for local_account in local_accounts {
-            if let Some((pos, _)) = combined_accounts
-                .iter()
-                .find_position(|RpcKeyedAccount { pubkey, .. }| pubkey.eq(&local_account.pubkey))
-            {
-                combined_accounts[pos] = local_account;
-            } else {
-                combined_accounts.push(local_account);
-            }
-        }
-
-        Ok(SvmAccessContext::new(
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            combined_accounts,
-        ))
+        self.get_token_accounts_by_owner_local(owner, filter, config, remote_accounts)
     }
 
     pub async fn get_token_accounts_by_delegate(
@@ -3153,21 +3185,24 @@ impl SurfnetSvmLocker {
             )
             .await
         } else {
-            self.get_token_accounts_by_delegate_local(delegate, filter, config)
+            self.get_token_accounts_by_delegate_local(delegate, filter, config, vec![])
         }
     }
 }
 
 /// Token account by delegate related functions
 impl SurfnetSvmLocker {
+    /// The datasource's answer to the same scan, `datasource_accounts` (empty without a datasource), is
+    /// merged in under the read lock the local scan runs under.
     pub fn get_token_accounts_by_delegate_local(
         &self,
         delegate: Pubkey,
         filter: &TokenAccountsFilter,
         config: &RpcAccountInfoConfig,
+        datasource_accounts: Vec<RpcKeyedAccount>,
     ) -> SurfpoolContextualizedResult<Vec<RpcKeyedAccount>> {
         let result = self.with_contextualized_svm_reader(|svm_reader| {
-            svm_reader
+            let local_accounts = svm_reader
                 .get_token_accounts_by_delegate(&delegate)
                 .iter()
                 .filter_map(|(pubkey, token_account)| {
@@ -3198,7 +3233,10 @@ impl SurfnetSvmLocker {
                         })
                         .transpose()
                 })
-                .collect::<SurfpoolResult<Vec<_>>>()
+                .collect::<SurfpoolResult<Vec<_>>>()?;
+            Self::merge_remote_scan(svm_reader, datasource_accounts, local_accounts, |account| {
+                &account.pubkey
+            })
         });
         let SvmAccessContext {
             slot,
@@ -3221,60 +3259,40 @@ impl SurfnetSvmLocker {
         remote_client: &SurfnetRemoteClient,
         config: &RpcAccountInfoConfig,
     ) -> SurfpoolContextualizedResult<Vec<RpcKeyedAccount>> {
-        let SvmAccessContext {
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            inner: local_accounts,
-        } = self.get_token_accounts_by_delegate_local(delegate, filter, config)?;
-
         let remote_accounts = remote_client
             .get_token_accounts_by_delegate(delegate, filter, config)
             .await?;
 
-        let mut combined_accounts = remote_accounts;
-
-        for local_account in local_accounts {
-            if let Some((pos, _)) = combined_accounts
-                .iter()
-                .find_position(|RpcKeyedAccount { pubkey, .. }| pubkey.eq(&local_account.pubkey))
-            {
-                // Replace remote account with local one (local takes precedence)
-                combined_accounts[pos] = local_account;
-            } else {
-                // Add local account that wasn't found in remote results
-                combined_accounts.push(local_account);
-            }
-        }
-
-        Ok(SvmAccessContext::new(
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            combined_accounts,
-        ))
+        self.get_token_accounts_by_delegate_local(delegate, filter, config, remote_accounts)
     }
 }
 
 /// Get largest account related account
 impl SurfnetSvmLocker {
+    /// The datasource's answer to the same scan, `datasource_accounts` (empty without a datasource), is
+    /// merged in under the read lock the local scan runs under.
     pub fn get_token_largest_accounts_local(
         &self,
         mint: &Pubkey,
-    ) -> SvmAccessContext<Vec<RpcTokenAccountBalance>> {
-        self.with_contextualized_svm_reader(|svm_reader| {
+        datasource_accounts: Vec<RpcTokenAccountBalance>,
+    ) -> SurfpoolContextualizedResult<Vec<RpcTokenAccountBalance>> {
+        let result = self.with_contextualized_svm_reader(|svm_reader| {
             let token_accounts = svm_reader.get_token_accounts_by_mint(mint);
 
             let mint_data = svm_reader.mint_additional_data(mint).unwrap_or_default();
 
-            // convert to RpcTokenAccountBalance and sort by balance
-            let mut balances: Vec<RpcTokenAccountBalance> = token_accounts
+            // convert to RpcTokenAccountBalance, add the datasource's and sort by balance
+            let balances: Vec<RpcTokenAccountBalance> = token_accounts
                 .into_iter()
                 .map(|(pubkey, token_account)| RpcTokenAccountBalance {
                     address: pubkey.to_string(),
                     amount: token_amount_to_ui_amount_v3(token_account.amount(), &mint_data),
                 })
                 .collect();
+            let mut balances =
+                Self::merge_remote_scan(svm_reader, datasource_accounts, balances, |account| {
+                    &account.address
+                })?;
 
             // sort by amount in descending order
             balances.sort_by(|a, b| {
@@ -3286,8 +3304,20 @@ impl SurfnetSvmLocker {
             // limit to top 20 accounts
             balances.truncate(20);
 
-            balances
-        })
+            Ok::<_, SurfpoolError>(balances)
+        });
+        let SvmAccessContext {
+            slot,
+            latest_epoch_info,
+            latest_blockhash,
+            inner: accounts,
+        } = result;
+        Ok(SvmAccessContext::new(
+            slot,
+            latest_epoch_info,
+            latest_blockhash,
+            accounts?,
+        ))
     }
 
     pub async fn get_token_largest_accounts_local_then_remote(
@@ -3296,45 +3326,11 @@ impl SurfnetSvmLocker {
         mint: &Pubkey,
         commitment_config: CommitmentConfig,
     ) -> SurfpoolContextualizedResult<Vec<RpcTokenAccountBalance>> {
-        let SvmAccessContext {
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            inner: local_accounts,
-        } = self.get_token_largest_accounts_local(mint);
-
         let remote_accounts = client
             .get_token_largest_accounts(mint, commitment_config)
             .await?;
 
-        let mut combined_accounts = remote_accounts;
-
-        // if the account is in both the local and remote list, add the local one and not the remote
-        for local_account in local_accounts {
-            if let Some((pos, _)) = combined_accounts
-                .iter()
-                .find_position(|remote_account| remote_account.address == local_account.address)
-            {
-                combined_accounts[pos] = local_account;
-            } else {
-                combined_accounts.push(local_account);
-            }
-        }
-
-        // re-sort and limit after combining
-        combined_accounts.sort_by(|a, b| {
-            let amount_a: u64 = a.amount.amount.parse().unwrap_or(0);
-            let amount_b: u64 = b.amount.amount.parse().unwrap_or(0);
-            amount_b.cmp(&amount_a)
-        });
-        combined_accounts.truncate(20);
-
-        Ok(SvmAccessContext::new(
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            combined_accounts,
-        ))
+        self.get_token_largest_accounts_local(mint, remote_accounts)
     }
 
     /// Fetches the largest token accounts for a specific mint, returning contextualized results.
@@ -3351,7 +3347,7 @@ impl SurfnetSvmLocker {
             )
             .await
         } else {
-            Ok(self.get_token_largest_accounts_local(mint))
+            self.get_token_largest_accounts_local(mint, vec![])
         }
     }
 }
@@ -3884,16 +3880,19 @@ impl SurfnetSvmLocker {
             )
             .await
         } else {
-            self.get_program_accounts_local(program_id, account_config, filters)
+            self.get_program_accounts_local(program_id, account_config, filters, vec![])
         }
     }
 
     /// Retrieves program accounts from the local SVM cache, returning a contextualized result.
+    /// The datasource's answer to the same scan, `datasource_accounts` (empty without a datasource), is
+    /// merged in under the read lock the local scan runs under.
     pub fn get_program_accounts_local(
         &self,
         program_id: &Pubkey,
         account_config: RpcAccountInfoConfig,
         filters: Option<Vec<RpcFilterType>>,
+        datasource_accounts: Vec<RpcKeyedAccount>,
     ) -> SurfpoolContextualizedResult<Vec<RpcKeyedAccount>> {
         let res = self.with_svm_reader(|svm_reader| {
             let res = svm_reader.get_account_owned_by(program_id)?;
@@ -3913,7 +3912,9 @@ impl SurfnetSvmLocker {
                     None,
                 ));
             }
-            Ok::<_, SurfpoolError>(filtered)
+            Self::merge_remote_scan(svm_reader, datasource_accounts, filtered, |account| {
+                &account.pubkey
+            })
         })?;
 
         Ok(self.with_contextualized_svm_reader(move |_| res))
@@ -3940,15 +3941,8 @@ impl SurfnetSvmLocker {
         account_config: RpcAccountInfoConfig,
         filters: Option<Vec<RpcFilterType>>,
     ) -> SurfpoolContextualizedResult<Vec<RpcKeyedAccount>> {
-        let SvmAccessContext {
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            inner: local_accounts,
-        } = self.get_program_accounts_local(program_id, account_config.clone(), filters.clone())?;
-
         let remote_accounts_result = client
-            .get_program_accounts(program_id, account_config, filters)
+            .get_program_accounts(program_id, account_config.clone(), filters.clone())
             .await?;
 
         let remote_accounts = remote_accounts_result.handle_method_not_supported(|| {
@@ -3957,7 +3951,7 @@ impl SurfnetSvmLocker {
             vec![]
         });
 
-        let mut combined_accounts = remote_accounts
+        let remote_accounts = remote_accounts
             .into_iter()
             .map(|(pubkey, account)| RpcKeyedAccount {
                 pubkey: pubkey.to_string(),
@@ -3965,27 +3959,7 @@ impl SurfnetSvmLocker {
             })
             .collect::<Vec<RpcKeyedAccount>>();
 
-        for local_account in local_accounts {
-            // if the local account is in the remote set, replace it with the local one
-            if let Some((pos, _)) = combined_accounts.iter().find_position(
-                |RpcKeyedAccount {
-                     pubkey: remote_pubkey,
-                     ..
-                 }| remote_pubkey.eq(&local_account.pubkey),
-            ) {
-                combined_accounts[pos] = local_account;
-            } else {
-                // otherwise, add the local account to the combined list
-                combined_accounts.push(local_account);
-            };
-        }
-
-        Ok(SvmAccessContext {
-            slot,
-            latest_epoch_info,
-            latest_blockhash,
-            inner: combined_accounts,
-        })
+        self.get_program_accounts_local(program_id, account_config, filters, remote_accounts)
     }
 }
 
