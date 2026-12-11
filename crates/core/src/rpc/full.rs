@@ -1,6 +1,7 @@
-use std::str::FromStr;
-
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    str::FromStr,
+};
 
 use itertools::Itertools;
 use jsonrpc_core::{BoxFuture, Error, Result};
@@ -2680,22 +2681,17 @@ impl Full for SurfpoolFullRpc {
                 let (status_meta, _) = data.as_ref();
                 let tx = &status_meta.transaction;
 
-                let loaded_addresses = svm_locker
-                    .get_loaded_addresses(&remote_ctx, &tx.message)
-                    .await?;
-
-                let account_keys = svm_locker.get_pubkeys_from_message(
-                    &tx.message,
-                    loaded_addresses.as_ref().map(|l| l.all_loaded_addresses()),
-                );
+                // Program IDs cannot come from lookup tables, so static keys suffice
+                // even when a transaction's lookup tables are no longer available.
+                let static_account_keys = tx.message.static_account_keys();
 
                 // Transactions without an explicit CU price contribute zero.
                 let compute_unit_price = tx
                     .message
                     .instructions()
                     .iter()
-                    .filter_map(|ix| get_compute_unit_price(ix.clone(), &account_keys))
-                    .last()
+                    .filter_map(|ix| get_compute_unit_price(ix.clone(), static_account_keys))
+                    .next_back()
                     .unwrap_or(0);
 
                 // Every processed transaction contributes to the slot minimum,
@@ -2709,6 +2705,18 @@ impl Full for SurfpoolFullRpc {
                 let Some(requested_accounts) = pubkeys_filter.as_ref() else {
                     continue;
                 };
+
+                let Ok(loaded_addresses) = svm_locker
+                    .get_loaded_addresses(&remote_ctx, &tx.message)
+                    .await
+                else {
+                    continue;
+                };
+
+                let account_keys = svm_locker.get_pubkeys_from_message(
+                    &tx.message,
+                    loaded_addresses.as_ref().map(|l| l.all_loaded_addresses()),
+                );
 
                 // Static accounts are followed by loaded writable addresses,
                 // then loaded readonly addresses in v0 messages.
@@ -2752,7 +2760,6 @@ impl Full for SurfpoolFullRpc {
 
             Ok(prioritization_fees
                 .into_iter()
-                .rev()
                 .map(|(slot, (slot_minimum, account_minimums))| {
                     let mut fee = slot_minimum;
 
@@ -6133,9 +6140,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.len(), 2);
-        assert!(res[0].slot > res[1].slot);
-        assert_eq!(res[0].prioritization_fee, 1000);
-        assert_eq!(res[1].prioritization_fee, 0);
+        assert!(res[0].slot < res[1].slot);
+        assert_eq!(res[0].prioritization_fee, 0);
+        assert_eq!(res[1].prioritization_fee, 1000);
 
         let res = setup
             .rpc
@@ -6146,9 +6153,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.len(), 2);
-        assert!(res[0].slot > res[1].slot);
-        assert_eq!(res[0].prioritization_fee, 1002);
-        assert_eq!(res[1].prioritization_fee, 0);
+        assert!(res[0].slot < res[1].slot);
+        assert_eq!(res[0].prioritization_fee, 0);
+        assert_eq!(res[1].prioritization_fee, 1002);
 
         let res = setup
             .rpc
@@ -6163,8 +6170,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.len(), 2);
-        assert_eq!(res[0].prioritization_fee, 1002);
-        assert_eq!(res[1].prioritization_fee, 0);
+        assert_eq!(res[0].prioritization_fee, 0);
+        assert_eq!(res[1].prioritization_fee, 1002);
 
         let res = setup
             .rpc
@@ -6201,7 +6208,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(res.len(), 2);
-        assert!(res[0].slot > res[1].slot);
+        assert!(res[0].slot < res[1].slot);
         assert_eq!(res[0].prioritization_fee, 0);
         assert_eq!(res[1].prioritization_fee, 0);
 
@@ -6363,8 +6370,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(writable_fees.len(), 2);
-        assert_eq!(writable_fees[0].prioritization_fee, 1_500);
-        assert_eq!(writable_fees[1].prioritization_fee, 0);
+        assert!(writable_fees[0].slot < writable_fees[1].slot);
+        assert_eq!(writable_fees[0].prioritization_fee, 0);
+        assert_eq!(writable_fees[1].prioritization_fee, 1_500);
 
         // Readonly ALT account must fall back to the slot minimum.
         let readonly_fees = setup
@@ -6388,7 +6396,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(unfiltered_fees.len(), 2);
-        assert!(unfiltered_fees[0].slot > unfiltered_fees[1].slot);
+        assert!(unfiltered_fees[0].slot < unfiltered_fees[1].slot);
         assert_eq!(unfiltered_fees[0].prioritization_fee, 0);
         assert_eq!(unfiltered_fees[1].prioritization_fee, 0);
     }
