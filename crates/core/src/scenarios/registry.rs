@@ -93,7 +93,6 @@ pub const WHIRLPOOL_IDL_CONTENT: &str = include_str!("./protocols/whirlpool/v1/i
 pub const WHIRLPOOL_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/whirlpool/v1/overrides.yaml");
 
-pub const SPL_TOKEN_IDL_CONTENT: &str = include_str!("./protocols/spl-token/idl.json");
 pub const SPL_TOKEN_OVERRIDES_CONTENT: &str = include_str!("./protocols/spl-token/overrides.yaml");
 
 pub const PUMP_V1_IDL_CONTENT: &str = include_str!("./protocols/pump/v1/idl.json");
@@ -395,11 +394,7 @@ impl TemplateRegistry {
     }
 
     pub fn load_spl_token_overrides(&mut self) {
-        self.load_protocol_overrides(
-            SPL_TOKEN_IDL_CONTENT,
-            SPL_TOKEN_OVERRIDES_CONTENT,
-            "spl-token",
-        );
+        self.load_raw_layout_overrides(SPL_TOKEN_OVERRIDES_CONTENT, "spl-token");
     }
 
     pub fn load_pump_overrides(&mut self) {
@@ -1116,6 +1111,53 @@ templates:
             )
             .expect_err("a write beyond the loaded account must be rejected");
         assert!(error.contains("exceeds the 15 byte account"), "{error}");
+    }
+
+    #[test]
+    fn spl_token_templates_write_the_amount_and_the_supply_where_the_program_keeps_them() {
+        use solana_program_option::COption;
+        use solana_program_pack::Pack;
+        use spl_token_interface::state::{Account, AccountState, Mint};
+
+        const EXTENSION_TAIL: [u8; 5] = [2, 1, 2, 3, 4];
+        let registry = TemplateRegistry::new();
+        let write = |template: &str, field: &str, data: &[u8]| {
+            // Studio clients send u64 values as strings.
+            let values = HashMap::from([(field.to_string(), serde_json::json!("42"))]);
+            let template = registry.get(template).expect("template");
+            template.materialize_raw_layout(data, &values, 0).unwrap()
+        };
+
+        let mut account = vec![0; Account::LEN];
+        Account {
+            amount: 7,
+            delegate: COption::Some(Pubkey::new_unique()),
+            state: AccountState::Initialized,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut account);
+        account.extend(EXTENSION_TAIL);
+        let written = write("spl-token-account-balance", "amount", &account);
+        assert_eq!(
+            Account::unpack(&written[..Account::LEN]).unwrap().amount,
+            42
+        );
+        account[64..72].copy_from_slice(&42u64.to_le_bytes());
+        assert_eq!(written, account);
+
+        let mut mint = vec![0; Mint::LEN];
+        Mint {
+            mint_authority: COption::Some(Pubkey::new_unique()),
+            supply: 7,
+            is_initialized: true,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut mint);
+        mint.extend(EXTENSION_TAIL);
+        let written = write("spl-token-mint-supply", "supply", &mint);
+        assert_eq!(Mint::unpack(&written[..Mint::LEN]).unwrap().supply, 42);
+        mint[36..44].copy_from_slice(&42u64.to_le_bytes());
+        assert_eq!(written, mint);
     }
 
     const KEEP_ALIVE_OVERRIDES: &str = r#"
