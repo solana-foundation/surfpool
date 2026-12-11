@@ -1000,7 +1000,18 @@ pub struct RpcConfig {
     /// if by `surfnet_disableCheatcode` with `{"lockout": true}`.
     #[serde(default)]
     pub cheatcode_lock: Option<CheatcodeFilter>,
+    /// When set, the HTTP and WebSocket servers answer only requests to
+    /// `/<secret_path>`; any other path gets a 404 before any method runs,
+    /// standard methods included. Lets a host keep the surfnet's own port
+    /// private from other processes on the machine that can reach it.
+    #[serde(default)]
+    pub secret_path: Option<String>,
 }
+
+/// Longest `secret_path` accepted. 256 bytes holds any random secret worth
+/// using (a 256-bit secret is 43 base64url characters) with room to spare,
+/// and keeps the request line far below servers' URI limits.
+pub const SECRET_PATH_LENGTH_MAX: usize = 256;
 
 impl RpcConfig {
     pub fn get_rpc_base_url(&self) -> String {
@@ -1008,6 +1019,58 @@ impl RpcConfig {
     }
     pub fn get_ws_base_url(&self) -> String {
         format!("{}:{}", self.bind_host, self.ws_port)
+    }
+
+    /// Whether `secret_path` can be served. It must be one URL path segment
+    /// that every client sends byte for byte: 1 to [`SECRET_PATH_LENGTH_MAX`]
+    /// of the URL's unreserved characters (`A-Z a-z 0-9 - . _ ~`). Anything
+    /// else (`#`, `?`, `/`, `%`, a space) is cut, split or re-encoded by some
+    /// client, which then asks for a path the server doesn't answer.
+    pub fn validate_secret_path(&self) -> Result<(), String> {
+        let Some(secret) = &self.secret_path else {
+            return Ok(());
+        };
+        if secret.is_empty() || secret.len() > SECRET_PATH_LENGTH_MAX {
+            return Err(format!(
+                "the RPC secret path must be 1 to {SECRET_PATH_LENGTH_MAX} characters, not {}",
+                secret.len()
+            ));
+        }
+        let unreserved = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~');
+        // The error names where, never what: the secret is not to reach a log, even in part.
+        if let Some(position) = secret.chars().position(|c| !unreserved(c)) {
+            return Err(format!(
+                "the RPC secret path may only hold A-Z, a-z, 0-9, '-', '.', '_' and '~': \
+                 character {} is none of them",
+                position + 1
+            ));
+        }
+        Ok(())
+    }
+
+    /// The path every RPC request must carry: `/<secret>`, or nothing when
+    /// no secret is set.
+    pub fn secret_path_prefix(&self) -> String {
+        self.secret_path
+            .as_ref()
+            .map(|secret| format!("/{secret}"))
+            .unwrap_or_default()
+    }
+
+    /// The HTTP RPC URL a client on this machine uses, secret path included.
+    /// A wildcard bind address is reached on loopback. Unlike the public URL
+    /// a reverse proxy may advertise, this one always reaches this process.
+    pub fn local_rpc_url(&self) -> String {
+        let host = match self.bind_host.as_str() {
+            "0.0.0.0" => "127.0.0.1",
+            "::" | "[::]" => "[::1]",
+            host => host,
+        };
+        format!(
+            "http://{host}:{}{}",
+            self.bind_port,
+            self.secret_path_prefix()
+        )
     }
 }
 
@@ -1023,6 +1086,7 @@ impl Default for RpcConfig {
             // `getClusterNodes`.
             tpu_quic_port: 0,
             cheatcode_lock: None,
+            secret_path: None,
         }
     }
 }
@@ -2853,5 +2917,65 @@ mod simnet_events_tx_tests {
         let (tx, rx) = SimnetEventsTx::channel(1);
         drop(rx);
         tx.emit(SimnetEvent::Aborted("no audience".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod rpc_secret_path_tests {
+    use super::{RpcConfig, SECRET_PATH_LENGTH_MAX};
+
+    fn with_secret(bind_host: &str, secret: Option<&str>) -> RpcConfig {
+        RpcConfig {
+            bind_host: bind_host.to_string(),
+            bind_port: 8899,
+            secret_path: secret.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_local_url_carries_the_secret_and_reaches_loopback() {
+        assert_eq!(
+            with_secret("127.0.0.1", None).local_rpc_url(),
+            "http://127.0.0.1:8899"
+        );
+        assert_eq!(
+            with_secret("0.0.0.0", Some("s3cret")).local_rpc_url(),
+            "http://127.0.0.1:8899/s3cret"
+        );
+        assert_eq!(
+            with_secret("::", Some("s3cret")).local_rpc_url(),
+            "http://[::1]:8899/s3cret"
+        );
+    }
+
+    #[test]
+    fn only_one_unreserved_segment_is_a_secret() {
+        assert!(
+            with_secret("127.0.0.1", None)
+                .validate_secret_path()
+                .is_ok()
+        );
+        assert!(
+            with_secret("127.0.0.1", Some(&"a".repeat(SECRET_PATH_LENGTH_MAX)))
+                .validate_secret_path()
+                .is_ok()
+        );
+        for (case, bad) in ["", "a#b", "a?b", "a/b", "a%b", "a b", "é"]
+            .iter()
+            .enumerate()
+        {
+            assert!(
+                with_secret("127.0.0.1", Some(bad))
+                    .validate_secret_path()
+                    .is_err(),
+                "bad secret #{case}"
+            );
+        }
+        assert!(
+            with_secret("127.0.0.1", Some(&"a".repeat(SECRET_PATH_LENGTH_MAX + 1)))
+                .validate_secret_path()
+                .is_err()
+        );
     }
 }

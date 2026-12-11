@@ -400,6 +400,7 @@ pub fn start_app(
     runbook_progress_rx: Vec<Receiver<BlockEvent>>,
     displayed_url: DisplayedUrl,
     breaker: Option<Keypair>,
+    breaker_rpc_url: String,
     initial_transactions: u64,
     should_exit: Arc<AtomicBool>,
 ) -> Result<(), Box<dyn Error>> {
@@ -420,7 +421,7 @@ pub fn start_app(
         breaker,
         initial_transactions,
     );
-    let res = run_app(&mut terminal, app, should_exit);
+    let res = run_app(&mut terminal, app, breaker_rpc_url, should_exit);
 
     // restore terminal
     disable_raw_mode()?;
@@ -434,16 +435,17 @@ pub fn start_app(
     Ok(())
 }
 
+/// `breaker_rpc_url` reaches this surfnet from this machine, secret path
+/// included: the public URL shown to users may be a proxy's, and never
+/// carries the secret.
 fn run_app<B: Backend<Error = io::Error>>(
     terminal: &mut Terminal<B>,
     mut app: App,
+    breaker_rpc_url: String,
     should_exit: Arc<AtomicBool>,
 ) -> io::Result<()> {
     let (tx, rx) = unbounded();
-    let rpc_api_url = match app.displayed_url {
-        DisplayedUrl::Datasource(ref config) => config.rpc_url.clone(),
-        DisplayedUrl::Studio(ref config) => config.rpc_url.clone(),
-    };
+    let rpc_api_url = breaker_rpc_url;
     let _ = hiro_system_kit::thread_named("break solana").spawn(move || {
         while let Ok((message, keypair)) = rx.recv() {
             let client =

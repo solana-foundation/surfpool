@@ -1589,10 +1589,15 @@ impl Full for SurfpoolFullRpc {
             let to_socket = |port: u16| -> Option<std::net::SocketAddr> {
                 format!("{}:{}", config.bind_host, port).parse().ok()
             };
+            // A surfnet with a secret path runs no TPU QUIC server.
+            let tpu_quic = match config.secret_path {
+                Some(_) => None,
+                None => to_socket(config.tpu_quic_port),
+            };
             (
                 to_socket(config.gossip_port),
                 to_socket(config.tpu_port),
-                to_socket(config.tpu_quic_port),
+                tpu_quic,
                 to_socket(config.bind_port),
                 to_socket(config.ws_port),
             )
