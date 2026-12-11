@@ -494,15 +494,13 @@ impl SurfpoolError {
     }
 
     pub fn unpack_token_account() -> Self {
-        let mut error = Error::parse_error();
-        error.message = "Failed to unpack token account".to_string();
-        Self(error)
+        Self(Error::invalid_params("Invalid param: not a Token account"))
     }
 
     pub fn unpack_mint_account() -> Self {
-        let mut error = Error::parse_error();
-        error.message = "Failed to unpack mint account".to_string();
-        Self(error)
+        Self(Error::invalid_params(
+            "Invalid param: mint could not be unpacked",
+        ))
     }
 
     pub fn invalid_token_account_state(state: &str) -> Self {
