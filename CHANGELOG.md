@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.10.1](https://github.com/solana-foundation/surfpool/compare/v1.10.0...v1.10.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **core:** align recent prioritization fees with Agave ([#1017](https://github.com/solana-foundation/surfpool/issues/1017)) ([9266b8f](https://github.com/solana-foundation/surfpool/commit/9266b8f650ebd67903694babd78f04e3241f52ad))
+* **rpc:** aggregate recent prioritization fees per slot ([#944](https://github.com/solana-foundation/surfpool/issues/944)) ([0e9da6f](https://github.com/solana-foundation/surfpool/commit/0e9da6fde1d02a93727e947c5f7ec3c7a6ea62c0))
+
+
+### Performance Improvements
+
+* **cli:** reduce Surfpool startup time to the first TUI frame ([#936](https://github.com/solana-foundation/surfpool/issues/936)) ([fad3275](https://github.com/solana-foundation/surfpool/commit/fad3275c4d8fb5543a2e8147180aee58def6b734))
+
 ## [1.10.0](https://github.com/solana-foundation/surfpool/compare/v1.9.0...v1.10.0) (2026-12-09)
 
 
