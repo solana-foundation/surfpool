@@ -269,6 +269,7 @@ struct App {
     blink_state: bool,
     last_blink: Instant,
     selected_tab: usize,
+    core_started_tx: Sender<()>,
 }
 
 impl App {
@@ -279,25 +280,17 @@ impl App {
         runbook_progress_rx: Vec<Receiver<BlockEvent>>,
         displayed_url: DisplayedUrl,
         breaker: Option<Keypair>,
-        initial_transactions: u64,
+        core_started_tx: Sender<()>,
     ) -> App {
         let theme = Theme::detect();
         let palette = theme.palette();
 
-        let mut events = vec![];
-        let (rpc_url, ws_url, datasource) = match &displayed_url {
-            DisplayedUrl::Datasource(config) | DisplayedUrl::Studio(config) => (
-                config.rpc_url.clone(),
-                config.ws_url.clone(),
-                config.rpc_datasource_url.clone(),
-            ),
+        let datasource = match &displayed_url {
+            DisplayedUrl::Datasource(config) | DisplayedUrl::Studio(config) => {
+                config.rpc_datasource_url.clone()
+            }
         };
-        events.push((
-            EventType::Success,
-            Local::now(),
-            format!("Surfnet up and running, emulating local Solana validator (RPC: {rpc_url}, WS: {ws_url})"),
-        ));
-        events.push((
+        let events = vec![(
             EventType::Info,
             Local::now(),
             match &datasource {
@@ -306,7 +299,7 @@ impl App {
                 }
                 None => "No datasource configured, working in offline mode".to_string(),
             },
-        ));
+        )];
 
         App {
             state: TableState::default().with_offset(0),
@@ -323,7 +316,7 @@ impl App {
                 block_height: 0,
                 transaction_count: None,
             },
-            successful_transactions: initial_transactions as u32,
+            successful_transactions: 0,
             events,
             transactions: vec![],
             include_debug_logs,
@@ -335,6 +328,7 @@ impl App {
             blink_state: false,
             last_blink: Instant::now(),
             selected_tab: 0,
+            core_started_tx,
         }
     }
 
@@ -400,8 +394,8 @@ pub fn start_app(
     runbook_progress_rx: Vec<Receiver<BlockEvent>>,
     displayed_url: DisplayedUrl,
     breaker: Option<Keypair>,
-    initial_transactions: u64,
     should_exit: Arc<AtomicBool>,
+    core_started_tx: Sender<()>,
 ) -> Result<(), Box<dyn Error>> {
     // setup terminal
     enable_raw_mode()?;
@@ -418,7 +412,7 @@ pub fn start_app(
         runbook_progress_rx,
         displayed_url,
         breaker,
-        initial_transactions,
+        core_started_tx,
     );
     let res = run_app(&mut terminal, app, should_exit);
 
@@ -427,10 +421,9 @@ pub fn start_app(
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
     terminal.show_cursor()?;
 
-    if let Err(err) = res {
-        println!("{err:?}");
-    }
-
+    // Surfaced only after the terminal is restored, so an aborted startup
+    // reaches stderr instead of the alternate screen.
+    res?;
     Ok(())
 }
 
@@ -464,6 +457,7 @@ fn run_app<B: Backend<Error = io::Error>>(
         let mut selector = Select::new();
         let mut handles = vec![];
         let mut new_events = vec![];
+        let mut aborted = None;
 
         {
             selector.recv(&app.simnet_events_rx);
@@ -565,10 +559,30 @@ fn run_app<B: Backend<Error = io::Error>>(
                                     app.successful_transactions += 1;
                                 }
                             }
-                            SimnetEvent::Aborted(_error) => {
+                            SimnetEvent::Aborted(error) => {
+                                aborted = Some(error.clone());
                                 break;
                             }
-                            SimnetEvent::CoreStarted(_) => {}
+                            // The surfnet is serving: the replayed transactions
+                            // count toward the total, and the startup dispatcher
+                            // may now seal the plan.
+                            SimnetEvent::CoreStarted(replayed_transactions) => {
+                                app.successful_transactions += *replayed_transactions as u32;
+                                let (rpc_url, ws_url) = match &app.displayed_url {
+                                    DisplayedUrl::Datasource(config)
+                                    | DisplayedUrl::Studio(config) => {
+                                        (config.rpc_url.clone(), config.ws_url.clone())
+                                    }
+                                };
+                                new_events.push((
+                                    EventType::Success,
+                                    Local::now(),
+                                    format!(
+                                        "Surfnet up and running, emulating local Solana validator (RPC: {rpc_url}, WS: {ws_url})"
+                                    ),
+                                ));
+                                let _ = app.core_started_tx.try_send(());
+                            }
                             SimnetEvent::Connected(_) => {}
                             SimnetEvent::Shutdown => {
                                 return Ok(());
@@ -715,6 +729,17 @@ fn run_app<B: Backend<Error = io::Error>>(
             app.tail();
         }
 
+        if let Some(error) = aborted {
+            app.events
+                .push((EventType::Failure, Local::now(), error.clone()));
+            app.tail();
+            show_fatal_error(terminal, &mut app, &error, &should_exit)?;
+            return Err(io::Error::other(error));
+        }
+
+        app.update_blink_state();
+        terminal.draw(|f| ui(f, &mut app))?;
+
         if event::poll(Duration::from_millis(50))? {
             if let Event::Key(key_event) = event::read()? {
                 if key_event.kind == KeyEventKind::Press {
@@ -775,10 +800,73 @@ fn run_app<B: Backend<Error = io::Error>>(
                 }
             }
         }
-
-        app.update_blink_state();
-        terminal.draw(|f| ui(f, &mut app))?;
     }
+}
+
+/// Keeps the TUI on screen with `error` shown over the normal layout until the
+/// user presses a key or the process is asked to exit, so a failed startup is
+/// read in place instead of flashing past as the terminal is restored.
+fn show_fatal_error<B: Backend<Error = io::Error>>(
+    terminal: &mut Terminal<B>,
+    app: &mut App,
+    error: &str,
+    should_exit: &AtomicBool,
+) -> io::Result<()> {
+    loop {
+        terminal.draw(|f| {
+            ui(f, app);
+            render_fatal_error(f, &app.colors, error);
+        })?;
+        if should_exit.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(());
+        }
+        if event::poll(Duration::from_millis(100))?
+            && matches!(event::read()?, Event::Key(key) if key.kind == KeyEventKind::Press)
+        {
+            return Ok(());
+        }
+    }
+}
+
+fn render_fatal_error(f: &mut Frame, colors: &ColorTheme, error: &str) {
+    let area = f.area();
+    let width = area.width.saturating_sub(4).clamp(20, 100);
+    let block = Block::default()
+        .title(Line::from(" Startup failed ").alignment(Alignment::Center))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Red))
+        .style(Style::new().bg(colors.background))
+        .padding(Padding::new(1, 1, 1, 1));
+    let message = Paragraph::new(Text::from(error.to_string()))
+        .wrap(Wrap { trim: false })
+        .alignment(Alignment::Left);
+    // Borders and padding take two columns on each side.
+    let message_rows = message.line_count(width.saturating_sub(4)) as u16;
+    // Message, blank line, prompt, plus borders and one line of vertical padding each side.
+    let height = message_rows.saturating_add(2 + 4).min(area.height);
+    let popup = Rect {
+        x: area.x + (area.width.saturating_sub(width)) / 2,
+        y: area.y + (area.height.saturating_sub(height)) / 2,
+        width,
+        height,
+    };
+    f.render_widget(Clear, popup);
+    let inner = block.inner(popup);
+    f.render_widget(block, popup);
+    // The prompt keeps its row on a short terminal; the message is what gets clipped.
+    let [message_area, _, prompt_area] = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+    f.render_widget(message, message_area);
+    f.render_widget(
+        Paragraph::new(Line::from("Press any key to exit"))
+            .style(Style::default().fg(colors.light_gray)),
+        prompt_area,
+    );
 }
 
 fn ui(f: &mut Frame, app: &mut App) {
@@ -1167,4 +1255,48 @@ fn render_footer(f: &mut Frame, app: &mut App, area: Rect) {
     let link =
         title_block(SURFPOOL_LINK, Alignment::Right).style(Style::new().fg(app.colors.white));
     f.render_widget(link, rects[1]);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+
+    fn rendered_text(error: &str, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let colors = ColorTheme::new_full_colors(&palette::tailwind::CYAN);
+        terminal
+            .draw(|f| render_fatal_error(f, &colors, error))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn startup_error_shows_every_word_and_the_prompt_when_wrapping_adds_rows() {
+        // Word wrapping leaves each row short of the popup width, so a row
+        // count of chars / width undercounts and used to clip the tail.
+        // The popup is 22 columns inside, so each 12-letter word takes a row
+        // of its own and wrapping uses about twice the rows that a
+        // character count predicts.
+        let error = ["startupplan1"; 12].join(" ") + " END_OF_ERROR";
+        let screen = rendered_text(&error, 30, 40);
+        assert!(screen.contains("END_OF_ERROR"), "{screen}");
+        assert!(screen.contains("Press any key to exit"), "{screen}");
+    }
+
+    #[test]
+    fn startup_error_keeps_the_exit_prompt_on_a_short_terminal() {
+        let error = "word ".repeat(200);
+        let screen = rendered_text(&error, 40, 10);
+        assert!(screen.contains("Press any key to exit"), "{screen}");
+    }
 }
