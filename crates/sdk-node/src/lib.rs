@@ -45,7 +45,7 @@ fn install_null_logger_once() {
     });
 }
 
-/// A running Surfpool instance with RPC/WS endpoints on dynamic ports.
+/// A running Surfpool instance with RPC/WS endpoints, on dynamic ports by default.
 #[napi]
 pub struct Surfnet {
     inner: NativeSurfnet,
@@ -110,6 +110,18 @@ impl Surfnet {
                 let pubkey = parse_feature_name(name, "disableFeatures")?;
                 builder = builder.disable_feature(pubkey);
             }
+        }
+        if let Some(port) = config.rpc_port {
+            builder = builder.rpc_port(f64_to_port(port, "rpcPort")?);
+        }
+        if let Some(port) = config.ws_port {
+            builder = builder.ws_port(f64_to_port(port, "wsPort")?);
+        }
+        for path in config.snapshot_files.unwrap_or_default() {
+            builder = builder.snapshot_file(path);
+        }
+        for path in config.account_dirs.unwrap_or_default() {
+            builder = builder.account_dir(path);
         }
 
         let inner =
@@ -515,6 +527,16 @@ pub struct SurfnetConfig {
     pub disable_features: Option<Vec<String>>,
     /// Activate all known agave feature gates. Applied before explicit enable/disable.
     pub all_features: Option<bool>,
+    /// HTTP RPC port. Omitted or `0` picks a free port.
+    pub rpc_port: Option<f64>,
+    /// WebSocket RPC port. Omitted or `0` picks a free port.
+    pub ws_port: Option<f64>,
+    /// JSON files written from `surfnet_exportSnapshot` to preload at startup.
+    pub snapshot_files: Option<Vec<String>>,
+    /// Directories of `solana account --output json` files to preload at
+    /// startup, as `solana-test-validator --account-dir` does. Loaded after
+    /// `snapshotFiles`, so they win for an account in both.
+    pub account_dirs: Option<Vec<String>>,
 }
 
 #[napi(object)]
@@ -806,6 +828,15 @@ fn parse_feature_name(value: &str, field_name: &str) -> Result<Pubkey> {
 fn parse_keypair(bytes: &[u8], field_name: &str) -> Result<Keypair> {
     Keypair::try_from(bytes)
         .map_err(|e| Error::new(Status::InvalidArg, format!("Invalid {field_name}: {e}")))
+}
+
+fn f64_to_port(value: f64, field_name: &str) -> Result<u16> {
+    u16::try_from(f64_to_u64(value, field_name)?).map_err(|_| {
+        Error::new(
+            Status::InvalidArg,
+            format!("{field_name} must be at most {}", u16::MAX),
+        )
+    })
 }
 
 fn f64_to_u64(value: f64, field_name: &str) -> Result<u64> {

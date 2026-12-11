@@ -34,7 +34,7 @@ export type DeployOptions = Omit<DeployOptionsInner, "soBytes"> & {
 };
 
 /**
- * A running Surfpool instance with RPC/WS endpoints on dynamic ports.
+ * A running Surfpool instance with RPC/WS endpoints, on dynamic ports by default.
  *
  * @example
  * ```ts
