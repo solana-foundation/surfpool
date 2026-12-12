@@ -1420,7 +1420,7 @@ pub trait Full {
         meta: Self::Metadata,
         data: String,
         config: Option<RpcContextConfig>,
-    ) -> Result<RpcResponse<Option<u64>>>;
+    ) -> BoxFuture<Result<RpcResponse<Option<u64>>>>;
 
     /// Returns the current minimum delegation amount required for a stake account.
     ///
@@ -2566,15 +2566,41 @@ impl Full for SurfpoolFullRpc {
         meta: Self::Metadata,
         encoded: String,
         config: Option<RpcContextConfig>,
-    ) -> Result<RpcResponse<Option<u64>>> {
-        let (_, message) =
-            decode_and_deserialize::<VersionedMessage>(encoded, TransactionBinaryEncoding::Base64)?;
+    ) -> BoxFuture<Result<RpcResponse<Option<u64>>>> {
+        let message = match decode_and_deserialize::<VersionedMessage>(
+            encoded,
+            TransactionBinaryEncoding::Base64,
+        ) {
+            Ok((_, message)) => message,
+            Err(e) => return Box::pin(async move { Err(e) }),
+        };
 
         let config = config.unwrap_or_default();
-        let svm_locker = meta.get_svm_locker()?;
-        svm_locker.with_svm_reader(|svm_reader| {
-            let read = svm_reader.read_slot(config.commitment, config.min_context_slot)?;
-            Ok(read.respond(Some(svm_reader.estimate_fee_for_message(&message)?)))
+        let SurfnetRpcContext {
+            svm_locker,
+            remote_ctx,
+        } = match meta.get_rpc_context(config.commitment.unwrap_or_default()) {
+            Ok(res) => res,
+            Err(e) => return e.into(),
+        };
+
+        Box::pin(async move {
+            let read = svm_locker.read_slot(config.commitment, config.min_context_slot)?;
+            // As `sendTransaction` does, load a nonce account the surfnet hasn't fetched yet.
+            if let Some(nonce) = SurfnetSvm::durable_nonce_address(&message) {
+                svm_locker.get_account(&remote_ctx, &nonce, None).await?;
+            }
+            svm_locker.with_svm_reader(|svm_reader| {
+                let fee = svm_reader.estimate_fee_for_message(&message)?;
+                // As in Agave, a message has no fee unless the bank at the commitment holds its
+                // blockhash or a durable nonce covers it.
+                let has_lifetime = svm_reader.validate_message_blockhash(&message)
+                    && svm_reader.is_blockhash_visible_at(
+                        message.recent_blockhash(),
+                        &config.commitment.unwrap_or_default(),
+                    );
+                Ok(read.respond(has_lifetime.then_some(fee)))
+            })
         })
     }
 
@@ -3323,11 +3349,9 @@ mod tests {
             .expect("message serialization");
         let encoded_message = base64::engine::general_purpose::STANDARD.encode(&message_bytes);
 
-        let get_fee_with_correct_config_pass_result = rpc_server.get_fee_for_message(
-            Some(runloop_context.clone()),
-            encoded_message.clone(),
-            None,
-        );
+        let get_fee_with_correct_config_pass_result = rpc_server
+            .get_fee_for_message(Some(runloop_context.clone()), encoded_message.clone(), None)
+            .await;
 
         assert!(
             get_fee_with_correct_config_pass_result.is_ok(),
@@ -3342,11 +3366,13 @@ mod tests {
             "Invalid return value"
         );
 
-        let get_fee_with_wrong_commitment_fail_result = rpc_server.get_fee_for_message(
-            Some(runloop_context.clone()),
-            encoded_message.clone(),
-            Some(rpc_ctx_config_with_wrong_commitment),
-        );
+        let get_fee_with_wrong_commitment_fail_result = rpc_server
+            .get_fee_for_message(
+                Some(runloop_context.clone()),
+                encoded_message.clone(),
+                Some(rpc_ctx_config_with_wrong_commitment),
+            )
+            .await;
 
         let wrong_comm_expected_err: Result<()> = Result::Err(
             RpcCustomError::MinContextSlotNotReached {
@@ -3365,11 +3391,13 @@ mod tests {
             wrong_comm_expected_err.err().unwrap()
         );
 
-        let get_fee_with_wrong_mint_slot_fail_result = rpc_server.get_fee_for_message(
-            Some(runloop_context.clone()),
-            encoded_message,
-            Some(rpc_ctx_config_with_wrong_min_slot),
-        );
+        let get_fee_with_wrong_mint_slot_fail_result = rpc_server
+            .get_fee_for_message(
+                Some(runloop_context.clone()),
+                encoded_message,
+                Some(rpc_ctx_config_with_wrong_min_slot),
+            )
+            .await;
 
         let wrong_min_slot_expected_err: Result<()> = Result::Err(
             RpcCustomError::MinContextSlotNotReached {
@@ -3389,16 +3417,26 @@ mod tests {
         );
     }
 
-    fn get_fee_for_message(setup: &TestSetup<SurfpoolFullRpc>, message: &VersionedMessage) -> u64 {
+    async fn get_fee_for_message(
+        setup: &TestSetup<SurfpoolFullRpc>,
+        message: &VersionedMessage,
+    ) -> u64 {
+        fee_for_message(setup, message).await.expect("fee")
+    }
+
+    async fn fee_for_message(
+        setup: &TestSetup<SurfpoolFullRpc>,
+        message: &VersionedMessage,
+    ) -> Option<u64> {
         let encoded =
             BASE64_STANDARD.encode(wincode::serialize(message).expect("message serialization"));
 
         setup
             .rpc
             .get_fee_for_message(Some(setup.context.clone()), encoded, None)
+            .await
             .expect("get_fee_for_message")
             .value
-            .expect("fee")
     }
 
     /// 50_000 micro-lamports over a 300_000 CU limit is 15_000 lamports of prioritization fee.
@@ -3435,7 +3473,7 @@ mod tests {
         };
 
         assert_eq!(
-            get_fee_for_message(&setup, &transaction.message),
+            get_fee_for_message(&setup, &transaction.message).await,
             5_000 + 15_000
         );
     }
@@ -3475,7 +3513,7 @@ mod tests {
         );
 
         assert_eq!(
-            get_fee_for_message(&setup, &VersionedMessage::V0(message)),
+            get_fee_for_message(&setup, &VersionedMessage::V0(message)).await,
             5_000 + 15_000
         );
     }
@@ -3512,11 +3550,154 @@ mod tests {
                 .with_priority_fee(25_000),
         );
 
-        assert_eq!(get_fee_for_message(&setup, &without_priority_fee), 5_000);
         assert_eq!(
-            get_fee_for_message(&setup, &with_priority_fee),
+            get_fee_for_message(&setup, &without_priority_fee).await,
+            5_000
+        );
+        assert_eq!(
+            get_fee_for_message(&setup, &with_priority_fee).await,
             5_000 + 25_000
         );
+    }
+
+    /// As in Agave, a message whose blockhash has expired has no fee, unless the surfnet skips
+    /// blockhash checks.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_fee_for_message_is_null_for_an_expired_blockhash() {
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let payer = Keypair::new();
+        let message = VersionedMessage::Legacy(LegacyMessage::new_with_blockhash(
+            &[transfer(
+                &payer.pubkey(),
+                &Pubkey::new_unique(),
+                LAMPORTS_PER_SOL,
+            )],
+            Some(&payer.pubkey()),
+            &Hash::new_unique(),
+        ));
+
+        assert_eq!(fee_for_message(&setup, &message).await, None);
+
+        setup
+            .context
+            .svm_locker
+            .with_svm_writer(|svm| svm.skip_blockhash_check = true);
+        assert_eq!(fee_for_message(&setup, &message).await, Some(5_000));
+    }
+
+    /// A durable nonce message keeps its fee once its blockhash is no longer recent.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_fee_for_message_prices_a_durable_nonce_message() {
+        use solana_nonce::{
+            state::{Data, DurableNonce, State},
+            versions::Versions,
+        };
+
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let (payer, nonce) = (Keypair::new(), Pubkey::new_unique());
+        let stored = DurableNonce::from_blockhash(&Hash::new_unique());
+        let state = State::Initialized(Data::new(payer.pubkey(), stored, 5_000));
+        setup.context.svm_locker.with_svm_writer(|svm| {
+            svm.set_account(
+                &nonce,
+                Account {
+                    lamports: LAMPORTS_PER_SOL,
+                    data: bincode::serialize(&Versions::new(state)).unwrap(),
+                    owner: system_program::id(),
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap()
+        });
+        let message = VersionedMessage::Legacy(LegacyMessage::new_with_blockhash(
+            &[
+                system_instruction::advance_nonce_account(&nonce, &payer.pubkey()),
+                transfer(&payer.pubkey(), &Pubkey::new_unique(), LAMPORTS_PER_SOL),
+            ],
+            Some(&payer.pubkey()),
+            stored.as_hash(),
+        ));
+
+        assert_eq!(fee_for_message(&setup, &message).await, Some(5_000));
+    }
+
+    /// As `sendTransaction` does, the fee lookup loads a nonce account the surfnet hasn't fetched
+    /// from its datasource yet.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_fee_for_message_fetches_an_unfetched_nonce_account() {
+        use solana_nonce::{
+            state::{Data, DurableNonce, State},
+            versions::Versions,
+        };
+
+        let (payer, nonce) = (Keypair::new(), Pubkey::new_unique());
+        let stored = DurableNonce::from_blockhash(&Hash::new_unique());
+        let state = State::Initialized(Data::new(payer.pubkey(), stored, 5_000));
+        let data = bincode::serialize(&Versions::new(state)).unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test datasource should bind");
+        let address = listener
+            .local_addr()
+            .expect("test datasource should have an address");
+        let datasource_request = tokio::spawn(async move {
+            let (mut stream, _) = listener
+                .accept()
+                .await
+                .expect("the fee lookup should reach the datasource");
+            let mut request = [0; 4096];
+            let bytes_read = stream
+                .read(&mut request)
+                .await
+                .expect("test datasource should read the request");
+            let request = String::from_utf8_lossy(&request[..bytes_read]);
+            assert!(request.contains("getAccountInfo") && request.contains(&nonce.to_string()));
+
+            let body = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 0,
+                "result": {
+                    "context": { "slot": 1 },
+                    "value": {
+                        "data": [BASE64_STANDARD.encode(&data), "base64"],
+                        "executable": false,
+                        "lamports": LAMPORTS_PER_SOL,
+                        "owner": system_program::id().to_string(),
+                        "rentEpoch": 0,
+                        "space": data.len(),
+                    },
+                },
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("test datasource should write the response");
+        });
+
+        let mut setup = TestSetup::new(SurfpoolFullRpc);
+        setup.context.remote_rpc_client =
+            Some(SurfnetRemoteClient::new(format!("http://{address}")));
+        let message = VersionedMessage::Legacy(LegacyMessage::new_with_blockhash(
+            &[
+                system_instruction::advance_nonce_account(&nonce, &payer.pubkey()),
+                transfer(&payer.pubkey(), &Pubkey::new_unique(), LAMPORTS_PER_SOL),
+            ],
+            Some(&payer.pubkey()),
+            stored.as_hash(),
+        ));
+
+        assert_eq!(fee_for_message(&setup, &message).await, Some(5_000));
+        datasource_request
+            .await
+            .expect("the datasource should have answered");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -8385,6 +8566,7 @@ mod tests {
             setup
                 .rpc
                 .get_fee_for_message(ctx(), message, context_config)
+                .await
                 .map(drop),
             setup
                 .rpc

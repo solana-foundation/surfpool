@@ -190,6 +190,16 @@ impl AccountUpdatePolicy {
     }
 }
 
+/// `message` as Agave sanitizes it, with V0 lookup tables left unresolved.
+fn sanitize_message(message: &VersionedMessage) -> Option<SanitizedMessage> {
+    SanitizedMessage::try_new(
+        SanitizedVersionedMessage::try_from(message.clone()).ok()?,
+        SimpleAddressLoader::Enabled(LoadedAddresses::default()),
+        &agave_reserved_account_keys::ReservedAccountKeys::new_all_activated().active,
+    )
+    .ok()
+}
+
 /// Decodes `body` as `account_type`'s IDL-declared shape, returning the leftover bytes.
 fn decode_account_body<'a>(
     account_type: &IdlTypeDef,
@@ -2354,9 +2364,20 @@ impl SurfnetSvm {
     /// # Returns
     /// `true` if the transaction blockhash is valid, `false` otherwise.
     pub fn validate_transaction_blockhash(&self, tx: &VersionedTransaction) -> bool {
+        self.validate_message_blockhash(&tx.message)
+    }
+
+    /// The durable nonce account `message` advances, if it advances one.
+    pub fn durable_nonce_address(message: &VersionedMessage) -> Option<Pubkey> {
+        #[allow(deprecated)]
+        sanitize_message(message)?.get_durable_nonce().copied()
+    }
+
+    /// Validates a message's lifetime the way `validate_transaction_blockhash` does a transaction's.
+    pub fn validate_message_blockhash(&self, message: &VersionedMessage) -> bool {
         self.skip_blockhash_check
-            || self.check_blockhash_is_recent(tx.message.recent_blockhash())
-            || self.check_durable_nonce(&tx.message)
+            || self.check_blockhash_is_recent(message.recent_blockhash())
+            || self.check_durable_nonce(message)
     }
 
     /// Agave's strict `check_nonce_account`: the nonce account is a system-owned, current-version
@@ -2364,17 +2385,7 @@ impl SurfnetSvm {
     ///
     /// V0 lookup tables are left unresolved, so a nonce account loaded from one is not found.
     fn check_durable_nonce(&self, message: &VersionedMessage) -> bool {
-        let Some(message) = SanitizedVersionedMessage::try_from(message.clone())
-            .ok()
-            .and_then(|message| {
-                SanitizedMessage::try_new(
-                    message,
-                    SimpleAddressLoader::Enabled(LoadedAddresses::default()),
-                    &agave_reserved_account_keys::ReservedAccountKeys::new_all_activated().active,
-                )
-                .ok()
-            })
-        else {
+        let Some(message) = sanitize_message(message) else {
             return false;
         };
         message
