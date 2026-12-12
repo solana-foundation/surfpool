@@ -2101,9 +2101,13 @@ impl Full for SurfpoolFullRpc {
                         Some(loaded_accounts_data_size),
                     )
                 }
+                // Like Agave, a failed simulation still returns one entry per requested
+                // address, each `null`, instead of omitting `accounts`.
                 Err(tx_info) => get_simulate_transaction_result(
                     tx_info.meta,
-                    None,
+                    config
+                        .accounts
+                        .map(|observed_accounts| vec![None; observed_accounts.addresses.len()]),
                     Some(tx_info.err),
                     replacement_blockhash,
                     config.inner_instructions,
@@ -4570,6 +4574,63 @@ mod tests {
             simulation_res.value.err,
             Some(TransactionError::SignatureFailure.into())
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_simulate_transaction_failure_returns_null_accounts() {
+        let payer = Keypair::new();
+        let recipient = Pubkey::new_unique();
+        let setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
+        let recent_blockhash = setup
+            .context
+            .svm_locker
+            .with_svm_reader(|svm_reader| svm_reader.latest_blockhash());
+
+        let _ = setup
+            .rpc
+            .request_airdrop(
+                Some(setup.context.clone()),
+                payer.pubkey().to_string(),
+                LAMPORTS_PER_SOL,
+                None,
+            )
+            .unwrap();
+
+        // Transfer more than the payer holds, so the simulation fails.
+        let mut msg = LegacyMessage::new(
+            &[system_instruction::transfer(
+                &payer.pubkey(),
+                &recipient,
+                10 * LAMPORTS_PER_SOL,
+            )],
+            Some(&payer.pubkey()),
+        );
+        msg.recent_blockhash = recent_blockhash;
+        let tx = Transaction::new(&[&payer], msg, recent_blockhash);
+
+        let simulation_res = setup
+            .rpc
+            .simulate_transaction(
+                Some(setup.context),
+                bs58::encode(bincode::serialize(&tx).unwrap()).into_string(),
+                Some(RpcSimulateTransactionConfig {
+                    sig_verify: false,
+                    replace_recent_blockhash: false,
+                    commitment: Some(CommitmentConfig::finalized()),
+                    encoding: None,
+                    accounts: Some(RpcSimulateTransactionAccountsConfig {
+                        encoding: None,
+                        addresses: vec![payer.pubkey().to_string(), recipient.to_string()],
+                    }),
+                    min_context_slot: None,
+                    inner_instructions: false,
+                }),
+            )
+            .await
+            .unwrap();
+
+        assert!(simulation_res.value.err.is_some());
+        assert_eq!(simulation_res.value.accounts, Some(vec![None, None]));
     }
 
     #[test_case(spl_token_interface::id(); "legacy token")]
