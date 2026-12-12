@@ -122,6 +122,26 @@ Verify installation:
 surfpool --version
 ```
 
+### Local Yellowstone gRPC for indexer tests
+
+The gRPC image starts an offline Surfnet and a Yellowstone transaction stream
+on port 10000. It uses the upstream Linux/amd64 plugin. Build the image from
+this checkout and run it with loopback ports:
+
+```sh
+docker build --platform linux/amd64 -t surfpool-grpc:local docker/grpc
+docker run --rm --platform linux/amd64 -p 127.0.0.1:8899:8899 -p 127.0.0.1:10000:10000 surfpool-grpc:local
+```
+
+Point your indexer at `127.0.0.1:10000` using plaintext gRPC. For releases
+that include the variant, the published tag is `surfpool/surfpool:<version>-grpc`.
+On Apple Silicon, the Docker runtime needs amd64 emulation.
+
+To verify an image in CI, run `docker/grpc/test-image.sh surfpool-grpc:local`.
+It starts a disposable instance, subscribes at `confirmed`, sends a signed SOL
+transfer and checks that the stream delivers that signature. Pass `processed`
+or `finalized` as a second argument to test a different commitment.
+
 ## Usage
 
 Start a local Solana network with:
