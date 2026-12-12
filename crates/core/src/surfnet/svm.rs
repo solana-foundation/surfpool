@@ -3032,7 +3032,7 @@ impl SurfnetSvm {
                 SignatureSubscriptionType::confirmed(),
                 &signature,
                 current_slot,
-                error,
+                error.clone(),
             );
 
             let Some(SurfnetTransactionStatus::Processed(tx_data)) =
@@ -3048,7 +3048,7 @@ impl SurfnetSvm {
 
             self.notify_logs_subscribers(
                 &signature,
-                None,
+                error,
                 tx_with_status_meta
                     .meta
                     .log_messages
@@ -3081,7 +3081,7 @@ impl SurfnetSvm {
                     SignatureSubscriptionType::finalized(),
                     signature,
                     self.latest_epoch_info.absolute_slot,
-                    error,
+                    error.clone(),
                 );
                 let Some(SurfnetTransactionStatus::Processed(tx_data)) =
                     self.transactions.get(&signature.to_string()).ok().flatten()
@@ -3094,7 +3094,7 @@ impl SurfnetSvm {
                     .log_messages
                     .clone()
                     .unwrap_or(vec![]);
-                self.notify_logs_subscribers(signature, None, logs, CommitmentLevel::Finalized);
+                self.notify_logs_subscribers(signature, error, logs, CommitmentLevel::Finalized);
             } else {
                 requeue.push_back((slot, tx, status_tx, error));
             }
