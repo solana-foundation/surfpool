@@ -14,11 +14,8 @@ use crossbeam_channel::{
     RecvTimeoutError, Sender, bounded, unbounded, unbounded as crossbeam_unbounded,
 };
 use jsonrpc_core::{
-    Error, Result as JsonRpcResult,
-    futures::{
-        StreamExt,
-        future::{self, join_all},
-    },
+    Result as JsonRpcResult,
+    futures::{StreamExt, future::join_all},
 };
 use jsonrpc_core_client::transports::http;
 use p256::ecdsa::{
@@ -87,7 +84,7 @@ use surfpool_types::{
     },
 };
 use test_case::test_case;
-use tokio::{sync::RwLock, task};
+use tokio::sync::RwLock;
 use uuid::Uuid;
 
 pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
@@ -326,6 +323,28 @@ fn wait_for_startup(
     Ok(())
 }
 
+/// How long a test waits for the runloop to execute the transactions it was sent.
+const EXECUTION_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Waits until the runloop has executed every one of `signatures`.
+///
+/// This waits on the pending set rather than on `TransactionProcessed`, which the surfnet
+/// drops when its event buffer is full.
+async fn wait_until_executed(
+    svm_locker: &SurfnetSvmLocker,
+    signatures: &[solana_signature::Signature],
+) {
+    tokio::time::timeout(EXECUTION_DEADLINE, async {
+        for signature in signatures {
+            while svm_locker.0.read().await.is_transaction_pending(signature) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    })
+    .await
+    .expect("the runloop should execute the transactions it was sent");
+}
+
 #[cfg_attr(feature = "ignore_tests_ci", ignore = "flaky CI tests")]
 #[test_case(TestType::sqlite(); "with on-disk sqlite db")]
 #[test_case(TestType::in_memory(); "with in-memory sqlite db")]
@@ -338,6 +357,11 @@ async fn test_simnet_ready(test_type: TestType) {
             block_production_mode: BlockProductionMode::Manual, // Prevent ticks
             ..SimnetConfig::default()
         }],
+        rpc: RpcConfig {
+            bind_port: get_free_port().unwrap(),
+            ws_port: get_free_port().unwrap(),
+            ..Default::default()
+        },
         ..SurfpoolConfig::default()
     };
 
@@ -465,7 +489,7 @@ async fn test_simnet_some_sol_transfers(test_type: TestType) {
     let svm_locker = SurfnetSvmLocker::new(surfnet_svm);
 
     let _runloop = spawn_runloop(
-        svm_locker,
+        svm_locker.clone(),
         config,
         (simnet_commands_tx, simnet_commands_rx),
         geyser_events_rx,
@@ -506,7 +530,7 @@ async fn test_simnet_some_sol_transfers(test_type: TestType) {
         "All addresses did not receive the airdrop"
     );
 
-    let _transfers = join_all(airdrop_keypairs.iter().map(|kp| {
+    let signatures = join_all(airdrop_keypairs.iter().map(|kp| {
         let msg = Message::new_with_blockhash(
             &[system_instruction::transfer(
                 &kp.pubkey(),
@@ -516,42 +540,24 @@ async fn test_simnet_some_sol_transfers(test_type: TestType) {
             Some(&kp.pubkey()),
             &recent_blockhash,
         );
+        let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &[kp])
+            .expect("the transfer should sign");
+        let data = bs58::encode(bincode::serialize(&tx).expect("the transfer should serialize"))
+            .into_string();
 
-        let Ok(tx) = VersionedTransaction::try_new(
-            VersionedMessage::Legacy(msg),
-            &vec![kp.insecure_clone()],
-        ) else {
-            return Box::pin(future::err(Error::invalid_params("tx")));
-        };
-
-        let Ok(encoded) = bincode::serialize(&tx) else {
-            return Box::pin(future::err(Error::invalid_params("encoded")));
-        };
-        let data = bs58::encode(encoded).into_string();
-
-        Box::pin(future::ready(Ok(full_client.send_transaction(data, None))))
+        full_client.send_transaction(data, None)
     }))
     .await
     .into_iter()
-    .collect::<Result<Vec<_>, _>>()
-    .expect("Transfers failed");
-
-    // Wait for all transactions to be received
-    let expected = airdrop_addresses.len();
-    let _ = task::spawn_blocking(move || {
-        let mut processed = 0;
-        loop {
-            match simnet_events_rx.recv() {
-                Ok(SimnetEvent::TransactionProcessed(..)) => processed += 1,
-                _ => (),
-            }
-
-            if processed == expected {
-                break;
-            }
-        }
+    .map(|signature| {
+        signature
+            .expect("Transfers failed")
+            .parse()
+            .expect("sendTransaction should return a signature")
     })
-    .await;
+    .collect::<Vec<_>>();
+
+    wait_until_executed(&svm_locker, &signatures).await;
 
     let final_balances = join_all(
         airdrop_addresses
@@ -677,30 +683,7 @@ async fn test_add_alt_entries_fetching(test_type: TestType) {
         Err(err) => println!("Send transaction error result: {}", err),
     };
 
-    let mut processed = 0;
-    let expected = 1;
-    let mut alt_updated = false;
-    loop {
-        match simnet_events_rx.recv() {
-            Ok(SimnetEvent::TransactionProcessed(..)) => processed += 1,
-            Ok(SimnetEvent::AccountUpdate(_, account)) => {
-                if account == alt_address {
-                    alt_updated = true;
-                }
-            }
-            Ok(SimnetEvent::ClockUpdate(_)) => {
-                // do nothing
-            }
-            Ok(SimnetEvent::SystemClockUpdated(_)) => {
-                // do nothing - clock ticks from time travel or normal progression
-            }
-            other => println!("Unexpected event: {:?}", other),
-        }
-
-        if processed == expected && alt_updated {
-            break;
-        }
-    }
+    wait_until_executed(&svm_locker, &tx.signatures).await;
 
     // get all the account keys + the address lookup tables + table_entries from the txn
     let alts = tx.message.address_table_lookups().clone().unwrap();
@@ -12466,23 +12449,7 @@ async fn test_send_transaction_skip_sig_verify_processes_and_updates_state(test_
         .await
         .expect("send_transaction with skip_sig_verify should succeed");
 
-    // Wait for the transaction to be processed
-    let _ = task::spawn_blocking(move || {
-        loop {
-            match simnet_events_rx.recv() {
-                Ok(SimnetEvent::TransactionProcessed(..)) => break,
-                _ => (),
-            }
-        }
-    })
-    .await;
-    tokio::time::timeout(Duration::from_secs(1), async {
-        while svm_locker.0.read().await.is_transaction_pending(&signature) {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .expect("the runloop should clear the pending signature after processing");
+    wait_until_executed(&svm_locker, &[signature]).await;
 
     // Assert recipient received the transfer
     let final_recipient_balance = minimal_client
