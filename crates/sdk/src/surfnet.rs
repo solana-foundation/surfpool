@@ -14,6 +14,7 @@ use solana_rpc_client::rpc_client::RpcClient;
 use solana_signer::Signer;
 use surfpool_core::surfnet::{
     locker::SurfnetSvmLocker,
+    remote::SurfnetRemoteClient,
     svm::{SurfnetSvm, SurfnetSvmConfig},
 };
 use surfpool_types::{
@@ -22,7 +23,7 @@ use surfpool_types::{
 };
 
 use crate::{
-    Cheatcodes,
+    Cheatcodes, Vm,
     error::{SurfnetError, SurfnetResult},
 };
 
@@ -60,7 +61,7 @@ pub struct SurfnetBuilder {
 }
 
 /// Accounts to preload at startup, in the order they were added to the builder.
-pub(crate) enum SnapshotSource {
+enum SnapshotSource {
     Accounts(BTreeMap<String, Option<AccountSnapshot>>),
     File(PathBuf),
 }
@@ -264,6 +265,19 @@ impl SurfnetBuilder {
             instruction_profiling,
             max_profiles,
         } = self;
+        // The remote a surfnet's VM fetches missing accounts from, as its
+        // runloop does: the given RPC, mainnet's by default.
+        let remote = match offline_mode {
+            true => None,
+            false => {
+                let url = remote_rpc_url
+                    .clone()
+                    .unwrap_or_else(|| surfpool_types::DEFAULT_MAINNET_RPC_URL.to_string());
+                Some(SurfnetRemoteClient::try_new(&url).map_err(|e| {
+                    SurfnetError::Startup(format!("remote RPC client for {url}: {e}"))
+                })?)
+            }
+        };
         if let Some(lock) = &cheatcode_lock {
             lock.validate()
                 .map_err(|e| SurfnetError::Startup(format!("cannot lock cheatcodes: {e}")))?;
@@ -373,6 +387,7 @@ impl SurfnetBuilder {
             simnet_commands_tx,
             simnet_events_rx,
             svm_locker,
+            remote,
             instance_id: uuid::Uuid::new_v4().to_string(),
             stopped: false,
         })
@@ -393,8 +408,9 @@ pub struct Surfnet {
     payer: Keypair,
     simnet_commands_tx: Sender<SimnetCommand>,
     simnet_events_rx: Receiver<SimnetEvent>,
-    #[allow(dead_code)] // retained for future direct profiling access
     svm_locker: SurfnetSvmLocker,
+    /// Where [`Vm::fetch_transaction_accounts`] fetches from, when online.
+    remote: Option<SurfnetRemoteClient>,
     instance_id: String,
     stopped: bool,
 }
@@ -428,6 +444,16 @@ impl Surfnet {
     /// The pre-funded payer keypair.
     pub fn payer(&self) -> &Keypair {
         &self.payer
+    }
+
+    /// The surfnet's SVM, reached directly rather than over RPC: estimates,
+    /// account reads and writes, the clock and snapshots without a round
+    /// trip ([`crate::vm`]).
+    pub fn vm(&self) -> Vm<'_> {
+        Vm {
+            locker: &self.svm_locker,
+            remote: self.remote.as_ref(),
+        }
     }
 
     /// Access cheatcode helpers for direct state manipulation.
@@ -520,7 +546,7 @@ impl Drop for Surfnet {
     }
 }
 
-pub(crate) fn merge_snapshots(
+fn merge_snapshots(
     sources: Vec<SnapshotSource>,
 ) -> SurfnetResult<BTreeMap<String, Option<AccountSnapshot>>> {
     let mut merged = BTreeMap::new();
