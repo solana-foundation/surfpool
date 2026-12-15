@@ -60,7 +60,7 @@ pub struct SurfnetBuilder {
 }
 
 /// Accounts to preload at startup, in the order they were added to the builder.
-enum SnapshotSource {
+pub(crate) enum SnapshotSource {
     Accounts(BTreeMap<String, Option<AccountSnapshot>>),
     File(PathBuf),
 }
@@ -520,7 +520,7 @@ impl Drop for Surfnet {
     }
 }
 
-fn merge_snapshots(
+pub(crate) fn merge_snapshots(
     sources: Vec<SnapshotSource>,
 ) -> SurfnetResult<BTreeMap<String, Option<AccountSnapshot>>> {
     let mut merged = BTreeMap::new();

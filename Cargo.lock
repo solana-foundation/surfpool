@@ -12260,6 +12260,7 @@ dependencies = [
  "solana-signer",
  "solana-system-interface 3.3.0",
  "solana-transaction 4.3.0",
+ "solana-transaction-error 3.4.0",
  "spl-associated-token-account-interface",
  "spl-token-interface 3.0.0",
  "surfpool-core",
