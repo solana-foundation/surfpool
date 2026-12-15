@@ -137,6 +137,17 @@ pub async fn handle_start_local_surfnet_command(
 
     // Build config
     let config = cmd.surfpool_config(airdrop_addresses, snapshot);
+    // Studio reads its RPC URL from /config, which anything on this machine
+    // can fetch: it can't be given the secret without giving it to the code
+    // the secret keeps out. With a secret path, Studio doesn't start.
+    let mut cmd = cmd;
+    if config.rpc.secret_path.is_some() && !cmd.runtime.no_studio {
+        cmd.runtime.no_studio = true;
+        simnet_events_tx.warn(
+            "Studio is off: RPC is served only under SURFPOOL_SECRET_PATH, \
+             and Studio can't be told the secret without serving it to any local process",
+        );
+    }
 
     let endpoints = resolve_endpoints(&config)?;
 
