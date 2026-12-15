@@ -896,17 +896,17 @@ fn title_block(title: &str, alignment: Alignment) -> Block<'_> {
 }
 
 fn render_header(f: &mut Frame, app: &mut App, area: Rect) {
-    // Layout: [slot/epoch box with gray border] [gap] [studio box with cyan border]
-    let url = match &app.displayed_url {
-        DisplayedUrl::Datasource(config) => config.rpc_url.clone(),
-        DisplayedUrl::Studio(config) => config.studio_url.clone(),
+    // Layout: [slot/epoch box with gray border] [gap] [URL box with cyan border]
+    let (label, url) = match &app.displayed_url {
+        DisplayedUrl::Datasource(config) => ("RPC", &config.rpc_url),
+        DisplayedUrl::Studio(config) => ("Studio", &config.studio_url),
     };
-    let studio_width = (url.len() + 13) as u16; // "Studio │ " + url + borders + padding
+    let url_width = (label.len() + url.len() + 7) as u16;
 
     let columns = Layout::horizontal([
-        Constraint::Min(30),              // Slot/epoch box
-        Constraint::Length(1),            // Gap
-        Constraint::Length(studio_width), // Studio box
+        Constraint::Min(30),           // Slot/epoch box
+        Constraint::Length(1),         // Gap
+        Constraint::Length(url_width), // URL box
     ])
     .split(area);
 
@@ -921,7 +921,7 @@ fn render_header(f: &mut Frame, app: &mut App, area: Rect) {
     let centered_left = Rect::new(inner_left.x, inner_left.y + 1, inner_left.width, 1);
     render_epoch(f, app, centered_left);
 
-    // Right box: Studio with cyan border
+    // Right box: URL with cyan border
     let studio_box = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(app.colors.accent))
@@ -994,14 +994,13 @@ fn render_epoch(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn render_stats(f: &mut Frame, app: &mut App, area: Rect) {
-    let url = match &app.displayed_url {
-        DisplayedUrl::Datasource(config) => config.rpc_url.clone(),
-        DisplayedUrl::Studio(config) => config.studio_url.clone(),
+    let (label, url) = match &app.displayed_url {
+        DisplayedUrl::Datasource(config) => ("RPC", config.rpc_url.clone()),
+        DisplayedUrl::Studio(config) => ("Studio", config.studio_url.clone()),
     };
 
-    // Content: "Studio │ <url>"
     let content = Line::from(vec![
-        Span::styled("Studio ", Style::default().fg(app.colors.white)),
+        Span::styled(format!("{label} "), Style::default().fg(app.colors.white)),
         Span::styled("│ ", Style::default().fg(app.colors.light_gray)),
         Span::styled(url, Style::default().fg(app.colors.accent)),
     ]);
