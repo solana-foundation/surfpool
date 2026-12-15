@@ -2149,7 +2149,10 @@ impl SurfnetSvmLocker {
             .iter()
             .enumerate()
             .filter_map(|(i, pubkey)| {
-                if transaction.message.is_maybe_writable(i, None) {
+                if transaction
+                    .message
+                    .is_maybe_writable_with_reserved_addresses(i, None::<&HashSet<Pubkey>>)
+                {
                     None
                 } else {
                     self.get_account_local(pubkey)

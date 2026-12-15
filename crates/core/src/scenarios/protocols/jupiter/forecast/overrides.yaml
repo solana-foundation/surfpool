@@ -1,0 +1,63 @@
+protocol: Jupiter Forecast
+# Account version, not a program release. Verified against the 676-byte Market layout.
+version: v1
+account_type: Market
+raw_layout: true
+tags: [prediction-market, issuer]
+
+templates:
+  - id: jupiter-forecast-round-window
+    name: Override Forecast Round Window
+    description: Change the oracle observation window and stored expiry together
+    address: { type: pubkey }
+    properties:
+      - path: opening_timestamp
+        offset: 54
+        encoding: i64
+        label: Opening timestamp
+        description: Unix seconds for the opening Chainlink observation
+      - path: closing_timestamp
+        offset: 62
+        encoding: i64
+        label: Closing timestamp
+        description: Unix seconds for the closing Chainlink observation
+      - path: expiry_timestamp
+        offset: 584
+        encoding: i64
+        label: Stored market expiry
+        description: Unix seconds stored in the market expiry field; does not independently block CreatePair
+    llm_context: |
+      This is the issuer, not the swap venue. Select an explicit Market owned by
+      2sVcg2dBSUzXkmdZ8M5cp1LbnzDrWJmr6hktkHwB8nY3. Require 676 bytes,
+      discriminator dbbed53700e3c69a, version byte 8 = 1 and the Chainlink round
+      metadata prefix at bytes 17..22 = 0100010001. Other market types are unsupported.
+      Set all three timestamps for a coherent shifted round: opening < closing,
+      expiry = closing. A deliberate mismatch tests boundary handling. These are
+      Unix seconds, not slots. Advance the local clock separately.
+      Signed Chainlink reports bind observation times. Moving this window does not
+      retimestamp a signed report: use matching authentic reports, or expect rejection.
+      Apply before the opening observation. No keep-alive refresh is appropriate:
+      expiry is economic state, not a stale quote publication timestamp.
+      fetchBeforeUse must be false for locally created or already modified markets.
+
+  - id: jupiter-forecast-opening-price
+    name: Override Forecast Cached Opening Price
+    description: Shock the cached opening observation before authentic closing-report resolution
+    address: { type: pubkey }
+    properties:
+      - path: opening_price
+        offset: 70
+        encoding: i128
+        label: Cached opening price
+        description: Positive price in the signed feed's native fixed-point units, as an exact decimal string
+    llm_context: |
+      Use only the 676-byte v1 Chainlink Market layout documented with the round-window
+      template, AFTER a real UpdateMarketWithChainlink and BEFORE resolution.
+      Change only the cached opening price. Keep its observation timestamp, report
+      digest, feed ID and populated flags unchanged. This is intentional synthetic
+      state, not an authentic oracle report. ResolveMarketWithChainlink still verifies
+      the real closing report. Never present the altered cache as oracle evidence.
+      The fixture feed uses 18 decimals; do not assume every feed has that scale.
+      Pass a decimal STRING to avoid JSON precision loss. Lowering the opening price
+      below the authentic closing price changes which side wins. Neither outcome
+      token price nor swap depth is controlled here; those belong to the routed venue.
