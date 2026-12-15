@@ -89,11 +89,11 @@ pub const GOONFI_VAULT_OVERRIDES_CONTENT: &str =
 pub const GOONFI_KEEP_ALIVE_CONTENT: &str = include_str!("./protocols/goonfi/v2/keep-alive.yaml");
 
 pub const HUMIDIFI_MARKET_OVERRIDES_CONTENT: &str =
-    include_str!("./protocols/humidifi/v8/market-overrides.yaml");
+    include_str!("./protocols/humidifi/v9/market-overrides.yaml");
 pub const HUMIDIFI_VAULT_OVERRIDES_CONTENT: &str =
-    include_str!("./protocols/humidifi/v8/vault-overrides.yaml");
+    include_str!("./protocols/humidifi/v9/vault-overrides.yaml");
 pub const HUMIDIFI_KEEP_ALIVE_CONTENT: &str =
-    include_str!("./protocols/humidifi/v8/keep-alive.yaml");
+    include_str!("./protocols/humidifi/v9/keep-alive.yaml");
 
 pub const WHIRLPOOL_IDL_CONTENT: &str = include_str!("./protocols/whirlpool/v1/idl.json");
 pub const WHIRLPOOL_OVERRIDES_CONTENT: &str =
@@ -2566,6 +2566,50 @@ templates: []
             assert_eq!(
                 import.address, expected,
                 "{template_id} keeps alive the oracle it writes or the one it is given"
+            );
+        }
+    }
+
+    #[test]
+    fn humidifi_market_writes_and_keep_alive_require_verified_schemas() {
+        let registry = TemplateRegistry::new();
+        for id in [
+            "humidifi-price",
+            "humidifi-spread",
+            "humidifi-quote-publication",
+        ] {
+            let template = registry
+                .get(id)
+                .or_else(|| registry.keep_alive_template(id))
+                .expect("template");
+            let mut data = vec![0; 1728];
+            data[8..16].copy_from_slice(&[44, 90, 19, 124, 56, 111, 47, 150]);
+            for version in [8_u64, 9] {
+                data[1720..1728].copy_from_slice(&version.to_le_bytes());
+                assert_eq!(
+                    template
+                        .materialize_raw_layout(&data, &HashMap::new(), 100)
+                        .unwrap(),
+                    data
+                );
+            }
+            data[1720..1728].copy_from_slice(&10_u64.to_le_bytes());
+            assert!(
+                template
+                    .materialize_raw_layout(&data, &HashMap::new(), 100)
+                    .is_err()
+            );
+            data[1720..1728].copy_from_slice(&9_u64.to_le_bytes());
+            data[8] ^= 1;
+            assert!(
+                template
+                    .materialize_raw_layout(&data, &HashMap::new(), 100)
+                    .is_err()
+            );
+            assert!(
+                template
+                    .materialize_raw_layout(&data[..1727], &HashMap::new(), 100)
+                    .is_err()
             );
         }
     }

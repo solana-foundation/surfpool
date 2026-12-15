@@ -434,6 +434,78 @@ impl From<PropertyType> for Property {
     }
 }
 
+/// Identity of a versioned raw account. Guards do not infer layout compatibility:
+/// each accepted version must have independent fixture or program evidence.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RawLayoutGuard {
+    pub size: u32,
+    pub tag_offset: u32,
+    pub tag: Vec<u8>,
+    pub version_offset: u32,
+    pub versions: Vec<u64>,
+}
+
+impl RawLayoutGuard {
+    pub fn validate(&self) -> Result<(), String> {
+        // These bounds cover account discriminators and small explicit schema
+        // histories while refusing oversized caller-supplied guard tables.
+        const TAG_BYTES_MAX: usize = 32;
+        const VERSIONS_MAX: usize = 16;
+        const ACCOUNT_BYTES_MAX: u32 = 128 * 1024;
+        if self.size == 0
+            || self.size > ACCOUNT_BYTES_MAX
+            || self.tag.is_empty()
+            || self.tag.len() > TAG_BYTES_MAX
+            || self.versions.is_empty()
+            || self.versions.len() > VERSIONS_MAX
+        {
+            return Err("raw-layout guard exceeds size, tag or version bounds".into());
+        }
+        let tag_end = self
+            .tag_offset
+            .checked_add(u32::try_from(self.tag.len()).expect("bounded tag"));
+        let version_end = self.version_offset.checked_add(8);
+        if tag_end.is_none_or(|end| end > self.size)
+            || version_end.is_none_or(|end| end > self.size)
+        {
+            return Err("raw-layout guard field exceeds account size".into());
+        }
+        for (index, version) in self.versions.iter().enumerate() {
+            if self.versions[..index].contains(version) {
+                return Err("raw-layout guard repeats a schema version".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn check(&self, data: &[u8]) -> Result<(), String> {
+        self.validate()?;
+        if data.len() != self.size as usize {
+            return Err(format!(
+                "raw-layout guard expected {} bytes, got {}",
+                self.size,
+                data.len()
+            ));
+        }
+        let tag_offset = self.tag_offset as usize;
+        if data[tag_offset..tag_offset + self.tag.len()] != self.tag {
+            return Err("raw-layout guard account tag mismatch".into());
+        }
+        let offset = self.version_offset as usize;
+        let version = u64::from_le_bytes(
+            data[offset..offset + 8]
+                .try_into()
+                .expect("validated guard bounds"),
+        );
+        if !self.versions.contains(&version) {
+            return Err(format!("raw-layout guard unsupported schema {version}"));
+        }
+        assert_eq!(data.len(), self.size as usize);
+        assert!(self.versions.contains(&version));
+        Ok(())
+    }
+}
+
 /// A reusable template for creating account overrides
 /// Values are mapped directly to IDL fields using dot notation (e.g., "agg.price", "expo")
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -472,6 +544,9 @@ pub struct OverrideTemplate {
     /// re-encoding through an IDL.
     #[serde(default)]
     pub raw_layout: bool,
+    /// Optional fixed-layout identity checked before and after raw byte writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_layout_guard: Option<RawLayoutGuard>,
     /// Keep-alive templates the surfnet applies every slot, from the slot an override of this
     /// template plays until the network is reset.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -516,6 +591,7 @@ impl OverrideTemplate {
             tags: Vec::new(),
             llm_context: None,
             raw_layout: false,
+            raw_layout_guard: None,
             keep_alive: Vec::new(),
         }
     }
@@ -824,6 +900,7 @@ impl YamlOverrideTemplateFile {
             tags: self.tags,
             llm_context: self.llm_context,
             raw_layout: false,
+            raw_layout_guard: None,
             keep_alive: Vec::new(),
         })
     }
@@ -1112,6 +1189,9 @@ pub struct YamlOverrideTemplateCollection {
     /// Selects offset-and-encoding writes for programs with no usable IDL.
     #[serde(default)]
     pub raw_layout: bool,
+    /// Optional fixed-layout identity checked before and after raw byte writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_layout_guard: Option<RawLayoutGuard>,
     /// Keep-alive imports every template in this file inherits. A template's own `keep_alive`
     /// list replaces it.
     #[serde(default)]
@@ -1335,6 +1415,9 @@ impl OverrideTemplate {
             return Err(format!("template '{}' is not a raw layout", self.id));
         }
 
+        if let Some(guard) = &self.raw_layout_guard {
+            guard.validate()?;
+        }
         let mut paths = HashSet::new();
         let mut occupied = Vec::<(usize, usize, &str)>::new();
         for property in &self.properties {
@@ -1456,7 +1539,9 @@ impl OverrideTemplate {
         target_slot: Slot,
     ) -> Result<Vec<u8>, String> {
         self.validate_raw_layout()?;
-
+        if let Some(guard) = &self.raw_layout_guard {
+            guard.check(data)?;
+        }
         let mut out = data.to_vec();
         for (name, value) in values {
             let property = self
@@ -1498,6 +1583,13 @@ impl OverrideTemplate {
                     });
                 }
                 out[at..end].copy_from_slice(&bytes);
+            }
+        }
+        if let Some(guard) = &self.raw_layout_guard {
+            guard.check(&out)?;
+            let offset = guard.version_offset as usize;
+            if data[offset..offset + 8] != out[offset..offset + 8] {
+                return Err("raw-layout write changed the guarded schema version".into());
             }
         }
         Ok(out)
@@ -1621,6 +1713,9 @@ fn describe_properties_from_idl(
 impl YamlOverrideTemplateCollection {
     /// Convert collection to runtime OverrideTemplates with loaded IDL
     pub fn to_override_templates(self, idl: Option<Idl>) -> Result<Vec<OverrideTemplate>, String> {
+        if self.raw_layout_guard.is_some() && !self.raw_layout {
+            return Err("raw-layout guard requires raw_layout: true".into());
+        }
         // Convert constants once for sharing
         let constants: HashMap<String, ConstantDefinition> = self
             .constants
@@ -1656,6 +1751,7 @@ impl YamlOverrideTemplateCollection {
                     tags: self.tags.clone(),
                     llm_context,
                     raw_layout: self.raw_layout,
+                    raw_layout_guard: self.raw_layout_guard.clone(),
                     keep_alive: entry
                         .keep_alive
                         .unwrap_or_else(|| self.keep_alive.clone())
@@ -1935,6 +2031,7 @@ impl YamlOverrideTemplate {
             tags: self.tags,
             llm_context: self.llm_context,
             raw_layout: false,
+            raw_layout_guard: None,
             keep_alive: Vec::new(),
         })
     }
@@ -2032,7 +2129,135 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{AccountAddress, OverrideTemplate, PdaSeed, Property};
+    use super::{
+        AccountAddress, OverrideTemplate, PdaSeed, Property, RawLayoutGuard,
+        YamlOverrideTemplateCollection,
+    };
+
+    #[test]
+    fn raw_layout_guard_rejects_invalid_metadata_and_account_identity() {
+        let guard = RawLayoutGuard {
+            size: 24,
+            tag_offset: 0,
+            tag: vec![1, 2],
+            version_offset: 16,
+            versions: vec![8, 9],
+        };
+        let mut data = vec![0; 24];
+        data[..2].copy_from_slice(&guard.tag);
+        for version in [8_u64, 9] {
+            data[16..24].copy_from_slice(&version.to_le_bytes());
+            assert!(guard.check(&data).is_ok());
+        }
+        for version in [0_u64, 7, 10, u64::MAX] {
+            data[16..24].copy_from_slice(&version.to_le_bytes());
+            assert!(guard.check(&data).is_err());
+        }
+        data[16..24].copy_from_slice(&9_u64.to_le_bytes());
+        for length in 0..24 {
+            assert!(guard.check(&data[..length]).is_err());
+        }
+        data.push(0);
+        assert!(guard.check(&data).is_err());
+        data.pop();
+        data[0] ^= 1;
+        assert!(guard.check(&data).is_err());
+        for bad in [
+            RawLayoutGuard {
+                size: 0,
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                size: 128 * 1024 + 1,
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                tag: vec![],
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                tag: vec![1; 33],
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                versions: vec![],
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                versions: vec![8; 17],
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                versions: vec![8, 8],
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                tag_offset: u32::MAX,
+                ..guard.clone()
+            },
+            RawLayoutGuard {
+                version_offset: u32::MAX,
+                ..guard.clone()
+            },
+        ] {
+            assert!(bad.validate().is_err());
+            assert!(bad.check(&data).is_err());
+        }
+    }
+
+    #[test]
+    fn raw_layout_guard_refuses_schema_changes_even_between_supported_versions() {
+        let yaml = r#"
+protocol: Fixture
+version: v9
+raw_layout: true
+raw_layout_guard:
+  size: 24
+  tag_offset: 0
+  tag: [1, 2]
+  version_offset: 16
+  versions: [8, 9]
+templates:
+  - id: guarded
+    name: Guarded
+    description: Synthetic guarded account
+    address: { type: pubkey }
+    properties:
+      - path: version
+        offset: 16
+        encoding: u64
+"#;
+        let collection: YamlOverrideTemplateCollection = serde_yaml::from_str(yaml).unwrap();
+        let mut wrong_mode = collection.clone();
+        wrong_mode.raw_layout = false;
+        assert!(wrong_mode.to_override_templates(None).is_err());
+        let template = collection.to_override_templates(None).unwrap().remove(0);
+        let mut data = vec![0; 24];
+        data[..2].copy_from_slice(&[1, 2]);
+        data[16..24].copy_from_slice(&8_u64.to_le_bytes());
+        assert_eq!(
+            template
+                .materialize_raw_layout(&data, &HashMap::new(), 0)
+                .unwrap(),
+            data
+        );
+        let values = HashMap::from([("version".to_string(), serde_json::json!(9))]);
+        assert!(
+            template
+                .materialize_raw_layout(&data, &values, 0)
+                .unwrap_err()
+                .contains("changed")
+        );
+        let decoded: OverrideTemplate =
+            serde_json::from_value(serde_json::to_value(&template).unwrap()).unwrap();
+        assert_eq!(decoded.raw_layout_guard, template.raw_layout_guard);
+        data[16..24].copy_from_slice(&10_u64.to_le_bytes());
+        assert!(
+            template
+                .materialize_raw_layout(&data, &HashMap::new(), 0)
+                .is_err()
+        );
+    }
 
     fn raw_template(properties: Vec<Property>) -> OverrideTemplate {
         OverrideTemplate {
@@ -2048,6 +2273,7 @@ mod tests {
             tags: Vec::new(),
             llm_context: None,
             raw_layout: true,
+            raw_layout_guard: None,
             keep_alive: Vec::new(),
         }
     }
