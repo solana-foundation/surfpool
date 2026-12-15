@@ -38,6 +38,13 @@ const MANAGED_SYSVARS: [(Pubkey, &str); 5] = [
     (sysvar::last_restart_slot::ID, "LastRestartSlot"),
 ];
 
+/// Whether a snapshot entry for `pubkey` can be restored. The managed sysvars can't: surfpool
+/// derives them from its own slot and time. LastRestartSlot is the exception, since a snapshot
+/// carries the chain's and the snapshot loader installs it as a sysvar.
+pub fn restorable_from_snapshot(pubkey: &Pubkey) -> bool {
+    *pubkey == sysvar::last_restart_slot::ID || reject_managed_sysvar(pubkey).is_ok()
+}
+
 pub fn reject_managed_sysvar(pubkey: &Pubkey) -> SurfpoolResult<()> {
     match MANAGED_SYSVARS.iter().find(|(id, _)| id == pubkey) {
         Some((_, name)) => Err(SurfpoolError::managed_sysvar(*pubkey, name)),
