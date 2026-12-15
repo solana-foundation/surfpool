@@ -166,3 +166,43 @@ fn a_snapshot_larger_than_the_event_channels_loads() {
         .expect("a large snapshot loads without blocking");
     assert_eq!(lamports, [LAMPORTS; 2]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clock_moves_to_the_chains_slot_and_time_together() {
+    let simulator = Simulator::builder().start().await.unwrap();
+    let start = simulator.clock();
+    let (slot, unix_timestamp) = (start.slot + 1_000, 1_900_000_000);
+    simulator.set_clock(slot, unix_timestamp).await.unwrap();
+    let clock = simulator.clock();
+    assert_eq!((clock.slot, clock.unix_timestamp), (slot, unix_timestamp));
+
+    // A transaction still runs once the clock moved.
+    let payer = Keypair::new();
+    simulator
+        .set_accounts(vec![(
+            payer.pubkey(),
+            solana_account::Account::new(LAMPORTS, 0, &system_program::id()),
+        )])
+        .unwrap();
+    let simulation = simulator
+        .simulate(transfer_from(&payer, &Pubkey::new_unique(), 1_000_000))
+        .unwrap();
+    assert_eq!(simulation.error, None, "{:?}", simulation.logs);
+
+    // Time can move either way at a later slot; the slot can't go back.
+    simulator
+        .set_clock(slot + 1, unix_timestamp - 60)
+        .await
+        .unwrap();
+    assert_eq!(simulator.clock().unix_timestamp, unix_timestamp - 60);
+    let behind = simulator.set_clock(slot, unix_timestamp).await;
+    assert!(
+        matches!(behind, Err(SurfnetError::Runtime(_))),
+        "{behind:?}"
+    );
+    assert_eq!(
+        simulator.clock().slot,
+        slot + 1,
+        "a refused clock changes nothing"
+    );
+}

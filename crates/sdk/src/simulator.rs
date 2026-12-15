@@ -16,9 +16,10 @@
 //! - **Estimation** (offline, or online without fetching): build a
 //!   simulator from that snapshot ([`SimulatorBuilder::snapshot`] or
 //!   [`SimulatorBuilder::snapshot_file`]), keep the accounts that move
-//!   current with [`Simulator::set_accounts`], and [`Simulator::simulate`]
-//!   each transaction before it is sent: its compute units, logs and
-//!   error, with no state change.
+//!   current with [`Simulator::set_accounts`] and its clock with
+//!   [`Simulator::set_clock`], and [`Simulator::simulate`] each transaction
+//!   before it is sent: its compute units, logs and error, with no state
+//!   change.
 //!
 //! ```rust,no_run
 //! use surfpool_sdk::Simulator;
@@ -41,6 +42,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use solana_account::Account;
+use solana_clock::{Clock, Slot, UnixTimestamp};
 use solana_commitment_config::CommitmentConfig;
 use solana_pubkey::Pubkey;
 use solana_transaction::versioned::VersionedTransaction;
@@ -234,6 +236,55 @@ impl Simulator {
             }
             Ok(())
         })
+    }
+
+    /// Move the simulator's slot and time to `slot` and `unix_timestamp`,
+    /// together: the chain's clock as the application last read it, so a
+    /// transaction checking a deadline, a quote's age or a funding period
+    /// runs against the same time it will meet. The Clock sysvar can't be
+    /// written as an account ([`Self::set_accounts`] refuses it) and a
+    /// snapshot doesn't carry it.
+    ///
+    /// The slot only moves forward: a `slot` behind the simulator's is
+    /// refused, since the SVM's history can't be rewritten under it.
+    pub async fn set_clock(&self, slot: Slot, unix_timestamp: UnixTimestamp) -> SurfnetResult<()> {
+        let current = self.clock();
+        if slot < current.slot {
+            return Err(SurfnetError::Runtime(format!(
+                "slot {slot} is behind the simulator's slot {}",
+                current.slot
+            )));
+        }
+        let epoch_info = self
+            .locker
+            .apply_time_travel(
+                Clock {
+                    slot,
+                    unix_timestamp,
+                    ..current
+                },
+                &None,
+            )
+            .await
+            .map_err(|e| SurfnetError::Runtime(format!("setting the clock: {e}")))?;
+        let clock = self.clock();
+        assert_eq!(
+            epoch_info.absolute_slot, slot,
+            "the SVM opened the slot asked for"
+        );
+        assert_eq!(
+            (clock.slot, clock.unix_timestamp),
+            (slot, unix_timestamp),
+            "the Clock sysvar holds the slot and time asked for"
+        );
+        Ok(())
+    }
+
+    /// The Clock sysvar transactions read: the slot and time
+    /// [`Self::set_clock`] last set, or the simulator's start.
+    pub fn clock(&self) -> Clock {
+        self.locker
+            .with_svm_reader(|svm| svm.inner.get_sysvar::<Clock>())
     }
 
     /// The account `pubkey` as the simulator holds it.
