@@ -12285,8 +12285,10 @@ dependencies = [
  "solana-keypair",
  "solana-pubkey 4.3.0",
  "solana-signer",
+ "solana-transaction 4.3.0",
  "surfpool-sdk",
  "surfpool-types",
+ "wincode",
 ]
 
 [[package]]

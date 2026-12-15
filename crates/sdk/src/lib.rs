@@ -19,12 +19,11 @@
 
 pub mod cheatcodes;
 mod error;
-mod simulator;
 mod surfnet;
+pub mod vm;
 
 pub use cheatcodes::Cheatcodes;
 pub use error::{SurfnetError, SurfnetResult};
-pub use simulator::{SET_ACCOUNTS_MAX, Simulation, Simulator, SimulatorBuilder};
 // Re-export key Solana types for convenience
 pub use solana_keypair::Keypair;
 pub use solana_pubkey::Pubkey;
@@ -35,3 +34,4 @@ pub use surfpool_types::{
     AccountSnapshot, BlockProductionMode, CheatcodeFilter, SimnetCommand, SimnetEvent,
     SvmFeatureConfig,
 };
+pub use vm::{CuEstimate, SET_ACCOUNTS_MAX, Vm};

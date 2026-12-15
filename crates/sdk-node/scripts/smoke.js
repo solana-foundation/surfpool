@@ -276,3 +276,46 @@ async function surfnetRpc(rpcUrl, method, params = []) {
   }
   return payload.result;
 }
+
+test("vm estimates a transaction past RPC, moves the clock and exports a snapshot", async () => {
+  const surfnet = Surfnet.start();
+  try {
+    // A legacy transfer from the funded payer, signed with zeros: the VM
+    // checks neither signatures nor blockhashes.
+    const payer = Uint8Array.from(surfnet.payerSecretKey).slice(32);
+    const recipient = new Uint8Array(32).fill(7);
+    const systemProgram = new Uint8Array(32);
+    const data = new Uint8Array(12);
+    const view = new DataView(data.buffer);
+    view.setUint32(0, 2, true); // Transfer
+    view.setBigUint64(4, 1_000_000n, true);
+    const message = Uint8Array.from([
+      1, 0, 1, // header: one signer, no read-only signed, one read-only unsigned
+      3, ...payer, ...recipient, ...systemProgram,
+      ...new Uint8Array(32), // recent blockhash
+      1, 2, 2, 0, 1, data.length, ...data,
+    ]);
+    const transaction = Uint8Array.from([1, ...new Uint8Array(64), ...message]);
+
+    assert.equal(surfnet.vm.fetchTransactionAccounts(transaction), 3);
+    const estimate = surfnet.vm.estimateTransactionCu(transaction);
+    assert.equal(estimate.error ?? null, null, String(estimate.error));
+    assert.ok(estimate.unitsConsumed > 0);
+    assert.ok(estimate.logs.length > 0);
+    assert.deepEqual(
+      surfnet.vm.estimateTransactionCu(transaction),
+      estimate,
+      "an estimate changes nothing",
+    );
+    assert.throws(() => surfnet.vm.estimateTransactionCu(new Uint8Array(4097)));
+
+    const start = surfnet.vm.clock();
+    const moved = surfnet.vm.setClock(start.slot + 100, 1_900_000_000);
+    assert.equal(moved.slot, start.slot + 100);
+    assert.equal(surfnet.vm.clock().unixTimestamp, 1_900_000_000);
+
+    assert.ok(surfnet.payer in surfnet.vm.exportSnapshot());
+  } finally {
+    surfnet.stop();
+  }
+});
