@@ -1032,7 +1032,7 @@ impl RpcConfig {
         };
         if secret.is_empty() || secret.len() > SECRET_PATH_LENGTH_MAX {
             return Err(format!(
-                "the RPC secret path must be 1 to {SECRET_PATH_LENGTH_MAX} characters, not {}",
+                "The RPC secret path must be 1 to {SECRET_PATH_LENGTH_MAX} characters, not {}",
                 secret.len()
             ));
         }
@@ -1040,7 +1040,7 @@ impl RpcConfig {
         // The error names where, never what: the secret is not to reach a log, even in part.
         if let Some(position) = secret.chars().position(|c| !unreserved(c)) {
             return Err(format!(
-                "the RPC secret path may only hold A-Z, a-z, 0-9, '-', '.', '_' and '~': \
+                "The RPC secret path may only hold A-Z, a-z, 0-9, '-', '.', '_' and '~': \
                  character {} is none of them",
                 position + 1
             ));
