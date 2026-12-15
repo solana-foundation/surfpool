@@ -73,7 +73,7 @@ use super::{
 };
 use crate::{
     error::{AirdropError, SurfpoolError, SurfpoolResult},
-    helpers::time_travel::calculate_time_travel_clock,
+    helpers::time_travel::{calculate_time_travel_clock, clock_for_slot},
     rpc::{
         full::{
             ComparisonFilter, RpcGetTransactionsForAddressConfig, RpcTransactionForAddressEntry,
@@ -4138,6 +4138,31 @@ impl SurfnetSvmLocker {
         ));
 
         Ok(updated_epoch_info)
+    }
+
+    /// Move the SVM's slot and time to `slot` and `unix_timestamp` at once,
+    /// with every Clock field derived from the installed epoch schedule
+    /// (the epoch, its start time and the leader-schedule epoch). The slot
+    /// only moves forward: one behind the SVM's is refused, and nothing
+    /// changes. The check and the write hold one write lock, so concurrent
+    /// calls apply in some order, each whole. Returns the Clock installed.
+    pub fn set_clock(&self, slot: Slot, unix_timestamp: UnixTimestamp) -> SurfpoolResult<Clock> {
+        self.with_svm_writer(move |svm| {
+            let current = svm.inner.get_sysvar::<Clock>();
+            // Time travel lands on the open slot when asked for one behind it.
+            let floor = current.slot.max(svm.get_latest_absolute_slot());
+            if slot < floor {
+                return Err(SurfpoolError::internal(format!(
+                    "slot {slot} is behind the SVM's slot {floor}"
+                )));
+            }
+            let epoch_schedule = svm.inner.get_sysvar::<EpochSchedule>();
+            let clock = clock_for_slot(slot, unix_timestamp, Some(&current), &epoch_schedule);
+            svm.apply_time_travel(clock.clone())?;
+            let installed = svm.inner.get_sysvar::<Clock>();
+            assert_eq!(installed, clock, "the SVM installed the clock it was given");
+            Ok(installed)
+        })
     }
 
     /// Retrieves the latest absolute slot from the underlying SVM.

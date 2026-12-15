@@ -243,41 +243,22 @@ impl Simulator {
     /// transaction checking a deadline, a quote's age or a funding period
     /// runs against the same time it will meet. The Clock sysvar can't be
     /// written as an account ([`Self::set_accounts`] refuses it) and a
-    /// snapshot doesn't carry it.
+    /// snapshot doesn't carry it. Its epoch fields follow the slot.
     ///
     /// The slot only moves forward: a `slot` behind the simulator's is
-    /// refused, since the SVM's history can't be rewritten under it.
-    pub async fn set_clock(&self, slot: Slot, unix_timestamp: UnixTimestamp) -> SurfnetResult<()> {
-        let current = self.clock();
-        if slot < current.slot {
-            return Err(SurfnetError::Runtime(format!(
-                "slot {slot} is behind the simulator's slot {}",
-                current.slot
-            )));
-        }
-        let epoch_info = self
+    /// refused and changes nothing, since the SVM's history can't be
+    /// rewritten under it. Returns the clock installed.
+    pub fn set_clock(&self, slot: Slot, unix_timestamp: UnixTimestamp) -> SurfnetResult<Clock> {
+        let clock = self
             .locker
-            .apply_time_travel(
-                Clock {
-                    slot,
-                    unix_timestamp,
-                    ..current
-                },
-                &None,
-            )
-            .await
+            .set_clock(slot, unix_timestamp)
             .map_err(|e| SurfnetError::Runtime(format!("setting the clock: {e}")))?;
-        let clock = self.clock();
-        assert_eq!(
-            epoch_info.absolute_slot, slot,
-            "the SVM opened the slot asked for"
-        );
         assert_eq!(
             (clock.slot, clock.unix_timestamp),
             (slot, unix_timestamp),
-            "the Clock sysvar holds the slot and time asked for"
+            "the SVM holds the slot and time asked for"
         );
-        Ok(())
+        Ok(clock)
     }
 
     /// The Clock sysvar transactions read: the slot and time

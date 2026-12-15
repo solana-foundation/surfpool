@@ -172,9 +172,12 @@ async fn the_clock_moves_to_the_chains_slot_and_time_together() {
     let simulator = Simulator::builder().start().await.unwrap();
     let start = simulator.clock();
     let (slot, unix_timestamp) = (start.slot + 1_000, 1_900_000_000);
-    simulator.set_clock(slot, unix_timestamp).await.unwrap();
-    let clock = simulator.clock();
-    assert_eq!((clock.slot, clock.unix_timestamp), (slot, unix_timestamp));
+    let installed = simulator.set_clock(slot, unix_timestamp).unwrap();
+    assert_eq!(installed, simulator.clock());
+    assert_eq!(
+        (installed.slot, installed.unix_timestamp),
+        (slot, unix_timestamp)
+    );
 
     // A transaction still runs once the clock moved.
     let payer = Keypair::new();
@@ -190,12 +193,9 @@ async fn the_clock_moves_to_the_chains_slot_and_time_together() {
     assert_eq!(simulation.error, None, "{:?}", simulation.logs);
 
     // Time can move either way at a later slot; the slot can't go back.
-    simulator
-        .set_clock(slot + 1, unix_timestamp - 60)
-        .await
-        .unwrap();
+    simulator.set_clock(slot + 1, unix_timestamp - 60).unwrap();
     assert_eq!(simulator.clock().unix_timestamp, unix_timestamp - 60);
-    let behind = simulator.set_clock(slot, unix_timestamp).await;
+    let behind = simulator.set_clock(slot, unix_timestamp);
     assert!(
         matches!(behind, Err(SurfnetError::Runtime(_))),
         "{behind:?}"
@@ -204,5 +204,69 @@ async fn the_clock_moves_to_the_chains_slot_and_time_together() {
         simulator.clock().slot,
         slot + 1,
         "a refused clock changes nothing"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_clock_follows_the_slot_into_a_later_epoch() {
+    let simulator = Simulator::builder().start().await.unwrap();
+    let start = simulator.clock();
+    // Far enough for any epoch schedule: mainnet's epochs are 432,000 slots.
+    let slot = start.slot + 2 * 432_000;
+    let unix_timestamp = start.unix_timestamp + 86_400;
+    let clock = simulator.set_clock(slot, unix_timestamp).unwrap();
+    assert!(clock.epoch > start.epoch, "{clock:?}");
+    assert!(clock.leader_schedule_epoch >= clock.epoch, "{clock:?}");
+    assert_ne!(
+        clock.leader_schedule_epoch, start.leader_schedule_epoch,
+        "the leader-schedule epoch moves with the slot"
+    );
+    assert_eq!(
+        clock.epoch_start_timestamp, unix_timestamp,
+        "a new epoch starts at the time the clock entered it"
+    );
+    // Within the same epoch, its start time stays.
+    let next = simulator.set_clock(slot + 1, unix_timestamp + 1).unwrap();
+    assert_eq!(
+        (next.epoch, next.epoch_start_timestamp),
+        (clock.epoch, unix_timestamp)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_clock_updates_apply_whole_in_some_order() {
+    /// Threads racing to set the clock: enough to interleave on any machine.
+    const SETTERS: u64 = 16;
+    let simulator = std::sync::Arc::new(Simulator::builder().start().await.unwrap());
+    let base = simulator.clock().slot;
+    let setters: Vec<_> = (1..=SETTERS)
+        .map(|offset| {
+            let simulator = simulator.clone();
+            tokio::spawn(async move {
+                // Each slot has its own time, so a mixed clock is visible.
+                simulator.set_clock(base + offset, 1_900_000_000 + offset as i64)
+            })
+        })
+        .collect();
+    for setter in setters {
+        match setter.await.expect("no clock update panics") {
+            Ok(clock) => assert_eq!(
+                clock.unix_timestamp - 1_900_000_000,
+                (clock.slot - base) as i64
+            ),
+            Err(SurfnetError::Runtime(_)) => {} // a lower slot arrived after a higher one
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+    let last = simulator.clock();
+    assert_eq!(
+        last.slot,
+        base + SETTERS,
+        "the highest slot is never overwritten"
+    );
+    assert_eq!(
+        last.unix_timestamp - 1_900_000_000,
+        SETTERS as i64,
+        "nor its time"
     );
 }
