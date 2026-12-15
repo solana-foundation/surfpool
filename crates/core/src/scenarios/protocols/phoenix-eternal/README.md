@@ -34,6 +34,12 @@ The collateral, stop-loss and permission templates patch one field of one accoun
 described under "Keeping markets usable" also patches the PerpAssetMap and the spline collections
 directly.
 
+Funding overrides first use the current `UpdateFundingParameters` encoding. For older
+snapshots, when no clamp or divisor field was supplied, a failed attempt can try the legacy
+encoding in a fresh sandbox. There are at most two local attempts and no upstream transaction.
+An explicit clamp or divisor, including zero, disables the fallback. Both failures are reported;
+no requested setting is discarded and neither failed attempt changes the local VM.
+
 ## Terms
 
 | Term                 | Meaning                                                                                                                                                                                                                       |

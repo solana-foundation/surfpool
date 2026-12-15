@@ -671,10 +671,79 @@ async fn run_config_template(
     } else {
         instruction_args(instruction, &values, symbol)?
     };
-    run_instructions(
-        svm,
-        &[phoenix_instruction_from(instruction, &known, &args)?],
-    )
+    let encoded = phoenix_instruction_from(instruction, &known, &args)?;
+    if instruction == "UpdateFundingParameters" {
+        return run_funding_instruction(svm, encoded, &values);
+    }
+    run_instructions(svm, &[encoded])
+}
+
+/// The two supported funding ABIs differ only by three optional suffix fields.
+/// Retry in a fresh sandbox; a rejected instruction must never leak partial state.
+fn run_funding_instruction(
+    svm: &SurfnetSvm,
+    instruction: Instruction,
+    values: &HashMap<String, serde_json::Value>,
+) -> SurfpoolResult<Vec<(Pubkey, Account)>> {
+    let current_error = match run_instructions(svm, std::slice::from_ref(&instruction)) {
+        Ok(writes) => return Ok(writes),
+        Err(error) => error,
+    };
+    let Some(legacy) = legacy_funding_instruction(instruction, values) else {
+        return Err(current_error);
+    };
+    run_instructions(svm, &[legacy]).map_err(|legacy_error| {
+        SurfpoolError::internal(format!(
+            "funding instruction rejected in both formats; current: {current_error}; legacy: {legacy_error}"
+        ))
+    })
+}
+
+fn legacy_funding_instruction(
+    mut instruction: Instruction,
+    values: &HashMap<String, serde_json::Value>,
+) -> Option<Instruction> {
+    // The old ABI ends after maxFundingRate. Never discard an explicitly
+    // requested new setting, including zero, or guess after an IDL change.
+    const FIELDS: [&str; 7] = [
+        "perpAssetSymbol",
+        "fundingIntervalSeconds",
+        "fundingPeriodSeconds",
+        "maxFundingRate",
+        "fundingClampCenter",
+        "fundingClampBandRadius",
+        "fundingDivisor",
+    ];
+    const SUFFIX_FIELDS: usize = 3;
+    if FIELDS[4..]
+        .iter()
+        .any(|field| given(values, field).is_some())
+    {
+        return None;
+    }
+    let definition = instruction_definition("UpdateFundingParameters")
+        .expect("the bundled IDL contains the funding instruction");
+    assert_eq!(definition.args.len(), 1);
+    let Some(IdlTypeDefTy::Struct {
+        fields: Some(IdlDefinedFields::Named(fields)),
+    }) = defined(&definition.args[0].ty, &phoenix_idl().types)
+    else {
+        panic!("the funding argument must remain a named struct")
+    };
+    assert!(fields.iter().map(|field| field.name.as_str()).eq(FIELDS));
+    assert!(
+        fields[4..]
+            .iter()
+            .all(|field| matches!(field.ty, IdlType::Option(_)))
+    );
+    assert!(instruction.data.starts_with(&definition.discriminator));
+    // Discriminator, 16-byte symbol, three legacy option tags, three new None tags.
+    assert!(instruction.data.len() >= definition.discriminator.len() + 16 + 3 + SUFFIX_FIELDS);
+    assert!(instruction.data.ends_with(&[0; SUFFIX_FIELDS]));
+    instruction
+        .data
+        .truncate(instruction.data.len() - SUFFIX_FIELDS);
+    Some(instruction)
 }
 
 /// A template input, unless it was left out, left empty or null.
@@ -1136,6 +1205,97 @@ pub(crate) mod tests {
         protocols::phoenix_eternal::v1::market::tests::perp_asset_map_account,
         registry::template_registry,
     };
+
+    fn funding_instruction(values: &HashMap<String, serde_json::Value>) -> Instruction {
+        let definition = instruction_definition("UpdateFundingParameters").unwrap();
+        let known: Vec<_> = definition
+            .accounts
+            .iter()
+            .map(|account| {
+                let IdlInstructionAccountItem::Single(account) = account else {
+                    panic!("funding accounts are flat")
+                };
+                (account.name.as_str(), Pubkey::new_unique())
+            })
+            .collect();
+        let args = instruction_args("UpdateFundingParameters", values, Some("TEST")).unwrap();
+        phoenix_instruction_from("UpdateFundingParameters", &known, &args).unwrap()
+    }
+
+    #[test]
+    fn legacy_funding_preserves_the_original_borsh_payload() {
+        for values in [
+            HashMap::new(),
+            HashMap::from([
+                ("fundingIntervalSeconds".into(), "3".into()),
+                ("fundingPeriodSeconds".into(), "36".into()),
+                ("maxFundingRate".into(), "-75".into()),
+            ]),
+        ] {
+            let current = funding_instruction(&values);
+            let legacy = legacy_funding_instruction(current.clone(), &values).unwrap();
+            let mut expected = instruction_definition("UpdateFundingParameters")
+                .unwrap()
+                .discriminator
+                .clone();
+            expected.extend_from_slice(&symbol_bytes("TEST"));
+            if values.is_empty() {
+                expected.extend_from_slice(&[0, 0, 0]);
+            } else {
+                for value in [3_i64, 36, -75] {
+                    expected.push(1);
+                    expected.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            assert_eq!(legacy.data, expected);
+            assert_eq!(legacy.program_id, current.program_id);
+            assert_eq!(legacy.accounts, current.accounts);
+            expected.extend_from_slice(&[0, 0, 0]);
+            assert_eq!(current.data, expected);
+        }
+    }
+
+    #[test]
+    fn legacy_funding_never_discards_requested_extensions() {
+        for field in [
+            "fundingClampCenter",
+            "fundingClampBandRadius",
+            "fundingDivisor",
+        ] {
+            for value in [serde_json::json!(0), serde_json::json!("1")] {
+                let values = HashMap::from([(field.to_string(), value)]);
+                let current = funding_instruction(&values);
+                assert!(legacy_funding_instruction(current, &values).is_none());
+            }
+            for value in [serde_json::Value::Null, serde_json::json!("")] {
+                let values = HashMap::from([(field.to_string(), value)]);
+                let current = funding_instruction(&values);
+                assert!(legacy_funding_instruction(current, &values).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn failed_funding_formats_leave_the_original_accounts_unchanged() {
+        let (mut svm, _events, _geyser) = SurfnetSvm::default();
+        let values = HashMap::new();
+        let instruction = funding_instruction(&values);
+        let address = instruction.accounts[0].pubkey;
+        let before = Account {
+            lamports: 10,
+            data: vec![7],
+            ..Account::default()
+        };
+        svm.set_account(&address, before.clone()).unwrap();
+        let error = run_funding_instruction(&svm, instruction, &values).unwrap_err();
+        assert!(error.to_string().contains("rejected in both formats"));
+        assert_eq!(svm.inner.get_account(&address).unwrap(), Some(before));
+
+        let values = HashMap::from([("fundingDivisor".into(), "1".into())]);
+        let instruction = funding_instruction(&values);
+        let error = run_funding_instruction(&svm, instruction, &values).unwrap_err();
+        assert!(!error.to_string().contains("rejected in both formats"));
+    }
 
     #[test]
     fn a_failed_write_puts_back_the_accounts_written_before_it() {
