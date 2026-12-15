@@ -121,10 +121,14 @@ impl SimulatorBuilder {
             skip_blockhash_check: true,
             ..Default::default()
         };
-        // The event channels are dropped: nothing drains them, and the SVM's
-        // sends to them never block or fail on a closed channel.
-        let (svm, _simnet_events, _geyser_events) = SurfnetSvm::new(config)
+        let (svm, simnet_events, geyser_events) = SurfnetSvm::new(config)
             .map_err(|e| SurfnetError::Startup(format!("the simulator's SVM: {e}")))?;
+        // Nothing drains the event channels. They are bounded and the SVM
+        // sends to them blocking (one event per account a snapshot loads),
+        // so they must close before anything is sent: a send to a closed
+        // channel fails at once, and the SVM ignores that failure.
+        drop(simnet_events);
+        drop(geyser_events);
         let simulator = Simulator {
             locker: SurfnetSvmLocker::new(svm),
             remote,

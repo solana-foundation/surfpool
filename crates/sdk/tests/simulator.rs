@@ -127,3 +127,42 @@ async fn an_exported_snapshot_starts_an_equivalent_simulator() {
         first.simulate(transaction).unwrap()
     );
 }
+
+/// More accounts than the SVM's event channels hold (1,024): nothing reads
+/// those events, so a channel left open would block the load.
+const SNAPSHOT_ACCOUNTS_PAST_EVENT_BOUND: usize = 1_500;
+
+/// How long a large snapshot may take to load before the test calls it
+/// blocked: loading takes well under a second.
+const SNAPSHOT_LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+#[test]
+fn a_snapshot_larger_than_the_event_channels_loads() {
+    let accounts: BTreeMap<_, _> = (0..SNAPSHOT_ACCOUNTS_PAST_EVENT_BOUND)
+        .map(|_| (Pubkey::new_unique().to_string(), Some(wallet(LAMPORTS))))
+        .collect();
+    let keys: Vec<Pubkey> = accounts.keys().map(|key| key.parse().unwrap()).collect();
+    // A blocked load blocks its thread, where no timer can fire: it runs on
+    // its own thread, so the test fails instead of hanging.
+    let (loaded_tx, loaded_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lamports = runtime.block_on(async {
+            let simulator = Simulator::builder()
+                .snapshot(accounts)
+                .start()
+                .await
+                .unwrap();
+            [keys[0], keys[SNAPSHOT_ACCOUNTS_PAST_EVENT_BOUND - 1]]
+                .map(|key| simulator.account(&key).unwrap().unwrap().lamports)
+        });
+        loaded_tx.send(lamports).unwrap();
+    });
+    let lamports = loaded_rx
+        .recv_timeout(SNAPSHOT_LOAD_TIMEOUT)
+        .expect("a large snapshot loads without blocking");
+    assert_eq!(lamports, [LAMPORTS; 2]);
+}
