@@ -202,6 +202,15 @@ pub async fn start_local_surfnet_runloop(
     simnet_commands_rx: Receiver<SimnetCommand>,
     geyser_events_rx: Receiver<GeyserEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // The snapshot is read once, to load it below. Taken out of the config,
+    // it is dropped once loaded instead of living as long as the surfnet,
+    // twice (the config and the copy the loop keeps of it): its accounts'
+    // data as base64 text, hundreds of megabytes for a large snapshot.
+    let snapshot = config
+        .simnets
+        .first_mut()
+        .map(|simnet| std::mem::take(&mut simnet.snapshot))
+        .unwrap_or_default();
     let Some(simnet) = config.simnets.first() else {
         return Ok(());
     };
@@ -259,10 +268,10 @@ pub async fn start_local_surfnet_runloop(
     svm_locker.airdrop_pubkeys(simnet.airdrop_token_amount, &simnet.airdrop_addresses);
 
     // Load snapshot accounts if provided
-    if !simnet.snapshot.is_empty() {
+    if !snapshot.is_empty() {
         match svm_locker
             .load_snapshot_with_options(
-                &simnet.snapshot,
+                &snapshot,
                 remote_rpc_client.as_ref(),
                 CommitmentConfig::confirmed(),
                 simnet.strict_snapshot,
@@ -288,6 +297,7 @@ pub async fn start_local_surfnet_runloop(
             }
         }
     }
+    drop(snapshot);
 
     // Plugins see the end of startup and the open slot before RPC binds, so no traffic can
     // send data for a slot they don't track yet.
