@@ -285,6 +285,7 @@ pub fn scaffold_in_memory_iac(
     accounts: &Option<Vec<AccountEntry>>,
     accounts_dir: &Option<Vec<AccountDirEntry>>,
     artifacts_path: Option<&str>,
+    rpc_api_url: &str,
 ) -> Result<(String, RunbookSources, WorkspaceManifest), String> {
     let mut deployment_runbook_src: String = String::new();
 
@@ -326,11 +327,13 @@ pub fn scaffold_in_memory_iac(
     let runbook = RunbookMetadata::new(runbook_id, runbook_id, Some("Deploy programs".to_string()));
     manifest.runbooks.push(runbook);
 
+    // This manifest stays in memory, so it can name the surfnet's own URL,
+    // secret path included: the root answers 404 when a secret is set.
     manifest.environments.insert(
         "localnet".into(),
         indexmap! {
             "network_id".to_string() => "localnet".to_string(),
-            "rpc_api_url".to_string() => format!("http://{}:{}", DEFAULT_NETWORK_HOST, DEFAULT_RPC_PORT),
+            "rpc_api_url".to_string() => rpc_api_url.to_string(),
         },
     );
 
@@ -831,6 +834,27 @@ mod tests {
         assert!(
             matches!(install.outcome(), DevSkillInstallOutcome::Installed),
             "a clean install was reported as a failure"
+        );
+    }
+
+    /// The in-memory deployment runbook reaches the surfnet at the URL it is
+    /// given, secret path included: the root answers 404 behind a secret.
+    #[test]
+    fn the_in_memory_runbook_targets_the_given_rpc_url() {
+        let url = "http://127.0.0.1:18899/a-secret";
+        let (_, _, manifest) = super::scaffold_in_memory_iac(
+            &super::Framework::Native,
+            &[],
+            &None,
+            &None,
+            &None,
+            None,
+            url,
+        )
+        .unwrap();
+        assert_eq!(
+            manifest.environments["localnet"]["rpc_api_url"], url,
+            "the localnet environment names the surfnet's own URL"
         );
     }
 }
