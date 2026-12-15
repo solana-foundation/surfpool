@@ -394,6 +394,7 @@ pub fn start_app(
     runbook_progress_rx: Vec<Receiver<BlockEvent>>,
     displayed_url: DisplayedUrl,
     breaker: Option<Keypair>,
+    breaker_rpc_url: String,
     should_exit: Arc<AtomicBool>,
     core_started_tx: Sender<()>,
 ) -> Result<(), Box<dyn Error>> {
@@ -414,7 +415,7 @@ pub fn start_app(
         breaker,
         core_started_tx,
     );
-    let res = run_app(&mut terminal, app, should_exit);
+    let res = run_app(&mut terminal, app, breaker_rpc_url, should_exit);
 
     // restore terminal
     disable_raw_mode()?;
@@ -427,16 +428,17 @@ pub fn start_app(
     Ok(())
 }
 
+/// `breaker_rpc_url` reaches this surfnet from this machine, secret path
+/// included: the public URL shown to users may be a proxy's, and never
+/// carries the secret.
 fn run_app<B: Backend<Error = io::Error>>(
     terminal: &mut Terminal<B>,
     mut app: App,
+    breaker_rpc_url: String,
     should_exit: Arc<AtomicBool>,
 ) -> io::Result<()> {
     let (tx, rx) = unbounded();
-    let rpc_api_url = match app.displayed_url {
-        DisplayedUrl::Datasource(ref config) => config.rpc_url.clone(),
-        DisplayedUrl::Studio(ref config) => config.rpc_url.clone(),
-    };
+    let rpc_api_url = breaker_rpc_url;
     let _ = hiro_system_kit::thread_named("break solana").spawn(move || {
         while let Ok((message, keypair)) = rx.recv() {
             let client =
@@ -894,17 +896,17 @@ fn title_block(title: &str, alignment: Alignment) -> Block<'_> {
 }
 
 fn render_header(f: &mut Frame, app: &mut App, area: Rect) {
-    // Layout: [slot/epoch box with gray border] [gap] [studio box with cyan border]
-    let url = match &app.displayed_url {
-        DisplayedUrl::Datasource(config) => config.rpc_url.clone(),
-        DisplayedUrl::Studio(config) => config.studio_url.clone(),
+    // Layout: [slot/epoch box with gray border] [gap] [URL box with cyan border]
+    let (label, url) = match &app.displayed_url {
+        DisplayedUrl::Datasource(config) => ("RPC", &config.rpc_url),
+        DisplayedUrl::Studio(config) => ("Studio", &config.studio_url),
     };
-    let studio_width = (url.len() + 13) as u16; // "Studio │ " + url + borders + padding
+    let url_width = (label.len() + url.len() + 7) as u16;
 
     let columns = Layout::horizontal([
-        Constraint::Min(30),              // Slot/epoch box
-        Constraint::Length(1),            // Gap
-        Constraint::Length(studio_width), // Studio box
+        Constraint::Min(30),           // Slot/epoch box
+        Constraint::Length(1),         // Gap
+        Constraint::Length(url_width), // URL box
     ])
     .split(area);
 
@@ -919,7 +921,7 @@ fn render_header(f: &mut Frame, app: &mut App, area: Rect) {
     let centered_left = Rect::new(inner_left.x, inner_left.y + 1, inner_left.width, 1);
     render_epoch(f, app, centered_left);
 
-    // Right box: Studio with cyan border
+    // Right box: URL with cyan border
     let studio_box = Block::default()
         .borders(Borders::ALL)
         .border_style(Style::default().fg(app.colors.accent))
@@ -992,14 +994,13 @@ fn render_epoch(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn render_stats(f: &mut Frame, app: &mut App, area: Rect) {
-    let url = match &app.displayed_url {
-        DisplayedUrl::Datasource(config) => config.rpc_url.clone(),
-        DisplayedUrl::Studio(config) => config.studio_url.clone(),
+    let (label, url) = match &app.displayed_url {
+        DisplayedUrl::Datasource(config) => ("RPC", config.rpc_url.clone()),
+        DisplayedUrl::Studio(config) => ("Studio", config.studio_url.clone()),
     };
 
-    // Content: "Studio │ <url>"
     let content = Line::from(vec![
-        Span::styled("Studio ", Style::default().fg(app.colors.white)),
+        Span::styled(format!("{label} "), Style::default().fg(app.colors.white)),
         Span::styled("│ ", Style::default().fg(app.colors.light_gray)),
         Span::styled(url, Style::default().fg(app.colors.accent)),
     ]);

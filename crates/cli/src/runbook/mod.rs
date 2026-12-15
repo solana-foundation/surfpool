@@ -4,7 +4,7 @@ use crossbeam::channel;
 use dialoguer::{Confirm, console::Style, theme::ColorfulTheme};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use log::{debug, error, info, trace, warn};
-use surfpool_types::{SimnetEvent, SimnetEventsTx};
+use surfpool_types::{RpcConfig, SimnetEvent, SimnetEventsTx};
 use tokio::{sync::RwLock, task::JoinHandle};
 use txtx_addon_network_svm::SvmNetworkAddon;
 use txtx_core::{
@@ -113,7 +113,7 @@ pub async fn handle_execute_runbook_command(cmd: ExecuteRunbook) -> Result<(), S
         }
     });
 
-    execute_on_disk_runbook(progress_tx, simnet_events_tx, cmd, true).await?;
+    execute_on_disk_runbook(progress_tx, simnet_events_tx, cmd, true, None).await?;
 
     Ok(())
 }
@@ -158,8 +158,12 @@ pub async fn execute_on_disk_runbook(
     simnet_events_tx: SimnetEventsTx,
     cmd: ExecuteRunbook,
     do_setup_logger: bool,
+    surfnet_rpc: Option<RpcConfig>,
 ) -> Result<(), String> {
-    let manifest = load_workspace_manifest_from_manifest_path(&cmd.manifest_path)?;
+    let mut manifest = load_workspace_manifest_from_manifest_path(&cmd.manifest_path)?;
+    if let Some(rpc) = &surfnet_rpc {
+        point_localnet_at_surfnet(&mut manifest, rpc);
+    }
     let runbook_id = cmd.runbook.to_string();
     let runbook_selector = vec![runbook_id.clone()];
     let mut runbooks =
@@ -185,6 +189,40 @@ pub async fn execute_on_disk_runbook(
         runbook_state_location,
     )
     .await
+}
+
+/// Points a manifest's `localnet` environment at `rpc`'s surfnet when it
+/// names that surfnet's root URL and the surfnet serves RPC only under a
+/// secret path, where the root answers 404. Only the loaded manifest
+/// changes: the secret is never written back to `txtx.yml`. A URL that
+/// names anything else is the runbook author's choice and stays.
+pub fn point_localnet_at_surfnet(manifest: &mut WorkspaceManifest, rpc: &RpcConfig) {
+    if rpc.secret_path.is_none() {
+        return;
+    }
+    let Some(url) = manifest
+        .environments
+        .get_mut("localnet")
+        .and_then(|localnet| localnet.get_mut("rpc_api_url"))
+    else {
+        return;
+    };
+    let secret_url = rpc.local_rpc_url();
+    let root = secret_url
+        .strip_suffix(&rpc.secret_path_prefix())
+        .expect("the local URL ends with its secret path");
+    let port = rpc.bind_port;
+    let roots = [
+        root.to_string(),
+        format!("http://127.0.0.1:{port}"),
+        format!("http://localhost:{port}"),
+    ];
+    if roots
+        .iter()
+        .any(|candidate| url.trim_end_matches('/') == candidate)
+    {
+        *url = secret_url;
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -892,5 +930,80 @@ pub fn handle_log_event(
                 );
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use surfpool_types::RpcConfig;
+    use txtx_core::manifest::WorkspaceManifest;
+
+    use super::point_localnet_at_surfnet;
+
+    fn manifest_with_localnet(url: &str) -> WorkspaceManifest {
+        let mut manifest = WorkspaceManifest::new("synthetic".to_string());
+        manifest.environments.insert(
+            "localnet".to_string(),
+            [("rpc_api_url".to_string(), url.to_string())]
+                .into_iter()
+                .collect(),
+        );
+        manifest
+    }
+
+    fn secret_rpc() -> RpcConfig {
+        RpcConfig {
+            bind_port: 18_899,
+            secret_path: Some("a-secret".to_string()),
+            ..RpcConfig::default()
+        }
+    }
+
+    fn localnet_url(manifest: &WorkspaceManifest) -> &str {
+        &manifest.environments["localnet"]["rpc_api_url"]
+    }
+
+    /// A runbook scaffolded for this surfnet names its root, which a secret
+    /// path closes: it reaches the surfnet through the secret instead.
+    #[test]
+    fn a_runbook_naming_the_surfnets_root_reaches_it_through_its_secret() {
+        let rpc = secret_rpc();
+        for root in [
+            "http://127.0.0.1:18899",
+            "http://localhost:18899",
+            "http://127.0.0.1:18899/",
+        ] {
+            let mut manifest = manifest_with_localnet(root);
+            point_localnet_at_surfnet(&mut manifest, &rpc);
+            assert_eq!(localnet_url(&manifest), rpc.local_rpc_url(), "{root}");
+            assert!(localnet_url(&manifest).ends_with("/a-secret"));
+        }
+    }
+
+    /// Any other URL is the runbook author's choice, and without a secret
+    /// the root is open: nothing is rewritten.
+    #[test]
+    fn other_urls_and_open_surfnets_are_left_alone() {
+        let rpc = secret_rpc();
+        for elsewhere in [
+            "https://api.devnet.solana.com",
+            "http://127.0.0.1:8899",
+            "http://127.0.0.1:18899/another-path",
+        ] {
+            let mut manifest = manifest_with_localnet(elsewhere);
+            point_localnet_at_surfnet(&mut manifest, &rpc);
+            assert_eq!(localnet_url(&manifest), elsewhere);
+        }
+        let open = RpcConfig {
+            secret_path: None,
+            ..secret_rpc()
+        };
+        let mut manifest = manifest_with_localnet("http://127.0.0.1:18899");
+        point_localnet_at_surfnet(&mut manifest, &open);
+        assert_eq!(localnet_url(&manifest), "http://127.0.0.1:18899");
+        // A manifest with no localnet environment is untouched.
+        let mut bare = WorkspaceManifest::new("synthetic".to_string());
+        point_localnet_at_surfnet(&mut bare, &rpc);
+        assert!(bare.environments.is_empty());
     }
 }

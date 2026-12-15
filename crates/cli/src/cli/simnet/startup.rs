@@ -10,7 +10,7 @@ use notify::{
 };
 use solana_pubkey::Pubkey;
 use surfpool_types::{
-    SimnetCommand, SimnetEventsTx, StartupError, SurfnetStartupPhase, SurfnetStartupTask,
+    RpcConfig, SimnetCommand, SimnetEventsTx, StartupError, SurfnetStartupPhase, SurfnetStartupTask,
 };
 use txtx_core::{
     kit::{
@@ -187,10 +187,19 @@ pub(super) struct StartupPlan {
     clone_pubkeys: Vec<Pubkey>,
     startup_tasks: Vec<SurfnetStartupTask>,
     base_location: FileLocation,
-    on_disk_runbook_data: Option<(FileLocation, Vec<String>)>,
-    in_memory_runbook_data: Option<(String, RunbookSources, WorkspaceManifest)>,
-    runbook_input: Vec<String>,
+    runbooks: StartupRunbooks,
     dev_skill_install: Option<DevSkillInstall>,
+}
+
+/// The startup runbooks and what they run against: executed once at
+/// startup, and again by the artifact watcher.
+#[derive(Clone)]
+struct StartupRunbooks {
+    on_disk: Option<(FileLocation, Vec<String>)>,
+    in_memory: Option<(String, RunbookSources, WorkspaceManifest)>,
+    inputs: Vec<String>,
+    /// The surfnet they deploy to: a secret path closes its root URL.
+    surfnet_rpc: RpcConfig,
 }
 
 /// Inspects the project, scaffolds runbooks as the execution mode requires,
@@ -287,19 +296,20 @@ pub(super) async fn plan_startup(
                     &accounts,
                     &accounts_dir,
                     cmd.project.artifacts_path.as_deref(),
+                    &cmd.rpc_config().local_rpc_url(),
                 )?);
             }
             RunbookExecutionMode::ExistingOnDisk => {}
         }
     }
 
-    let futures = assemble_runbook_execution_futures(
-        &progress_tx,
-        simnet_events_tx,
-        &on_disk_runbook_data,
-        &in_memory_runbook_data,
-        &runbook_input,
-    );
+    let runbooks = StartupRunbooks {
+        on_disk: on_disk_runbook_data,
+        in_memory: in_memory_runbook_data,
+        inputs: runbook_input,
+        surfnet_rpc: cmd.rpc_config(),
+    };
+    let futures = assemble_runbook_execution_futures(&progress_tx, simnet_events_tx, &runbooks);
     let mut startup_tasks = vec![];
     if !clone_pubkeys.is_empty() {
         startup_tasks.push(SurfnetStartupTask::RemoteAccounts);
@@ -315,9 +325,7 @@ pub(super) async fn plan_startup(
         clone_pubkeys,
         startup_tasks,
         base_location,
-        on_disk_runbook_data,
-        in_memory_runbook_data,
-        runbook_input,
+        runbooks,
         dev_skill_install,
     })
 }
@@ -346,9 +354,7 @@ pub(super) fn dispatch_startup_plan(
         clone_pubkeys,
         startup_tasks,
         base_location,
-        on_disk_runbook_data,
-        in_memory_runbook_data,
-        runbook_input,
+        runbooks,
         dev_skill_install,
     } = plan;
 
@@ -442,9 +448,7 @@ pub(super) fn dispatch_startup_plan(
             cmd.project.artifacts_path.clone(),
             progress_tx,
             simnet_events_tx.clone(),
-            on_disk_runbook_data,
-            in_memory_runbook_data,
-            runbook_input,
+            runbooks,
         ) {
             simnet_events_tx.warn(format!(
                 "Failed to watch deploy artifacts for changes: {error}"
@@ -471,9 +475,7 @@ fn spawn_artifact_watcher(
     artifacts_path: Option<String>,
     progress_tx: Sender<BlockEvent>,
     simnet_events_tx: SimnetEventsTx,
-    on_disk_runbook_data: Option<(FileLocation, Vec<String>)>,
-    in_memory_runbook_data: Option<(String, RunbookSources, WorkspaceManifest)>,
-    runbook_input: Vec<String>,
+    runbooks: StartupRunbooks,
 ) -> Result<(), String> {
     let _handle = hiro_system_kit::thread_named("Watch Filesystem")
         .spawn(move || {
@@ -536,13 +538,8 @@ fn spawn_artifact_watcher(
                     continue;
                 }
 
-                let futures = assemble_runbook_execution_futures(
-                    &progress_tx,
-                    &simnet_events_tx,
-                    &on_disk_runbook_data,
-                    &in_memory_runbook_data,
-                    &runbook_input,
-                );
+                let futures =
+                    assemble_runbook_execution_futures(&progress_tx, &simnet_events_tx, &runbooks);
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     hiro_system_kit::nestable_block_on(join_all(futures))
                 }));
@@ -559,14 +556,12 @@ type RunbookExecutionFutures =
 fn assemble_runbook_execution_futures(
     progress_tx: &Sender<BlockEvent>,
     simnet_events_tx: &SimnetEventsTx,
-    on_disk_runbook_data: &Option<(FileLocation, Vec<String>)>,
-    in_memory_runbook_data: &Option<(String, RunbookSources, WorkspaceManifest)>,
-    runbook_input: &[String],
+    runbooks: &StartupRunbooks,
 ) -> RunbookExecutionFutures {
     let mut futures: RunbookExecutionFutures = vec![];
     let simnet_events_tx_copy = simnet_events_tx.clone();
     let do_setup_logger = false;
-    if let Some((runbook_id, runbook_sources, manifest)) = in_memory_runbook_data {
+    if let Some((runbook_id, runbook_sources, manifest)) = &runbooks.in_memory {
         // Clone owned values so all arguments are 'static
         let runbook_id_owned = runbook_id.clone();
         let runbook_sources_owned = runbook_sources.clone();
@@ -582,7 +577,7 @@ fn assemble_runbook_execution_futures(
         )));
     }
 
-    if let Some((file_location, runbooks_ids_to_execute)) = on_disk_runbook_data {
+    if let Some((file_location, runbooks_ids_to_execute)) = &runbooks.on_disk {
         let file_location_owned = file_location.clone();
         let runbooks_ids_to_execute_owned = runbooks_ids_to_execute.clone();
         let simnet_events_tx_copy = simnet_events_tx.clone();
@@ -594,10 +589,11 @@ fn assemble_runbook_execution_futures(
                 {
                     let mut ec = ExecuteRunbook::default_localnet(&runbook_id_owned)
                         .with_manifest_path(file_location_owned.to_string());
-                    ec.inputs = runbook_input.to_vec();
+                    ec.inputs = runbooks.inputs.clone();
                     ec
                 },
                 do_setup_logger,
+                Some(runbooks.surfnet_rpc.clone()),
             )));
         }
     }
