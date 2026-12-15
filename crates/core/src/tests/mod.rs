@@ -19,6 +19,7 @@ pub mod plugin;
 pub mod protocols;
 #[cfg(feature = "integration-tests")]
 pub mod pump;
+pub mod scenario_scripts;
 pub mod simnet_events;
 #[cfg(feature = "integration-tests")]
 pub mod solfi;
