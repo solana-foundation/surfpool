@@ -20,6 +20,7 @@
 pub mod cheatcodes;
 mod error;
 mod surfnet;
+pub mod vm;
 
 pub use cheatcodes::Cheatcodes;
 pub use error::{SurfnetError, SurfnetResult};
@@ -33,3 +34,4 @@ pub use surfpool_types::{
     AccountSnapshot, BlockProductionMode, CheatcodeFilter, SimnetCommand, SimnetEvent,
     SvmFeatureConfig,
 };
+pub use vm::{CuEstimate, SET_ACCOUNTS_MAX, Vm};
