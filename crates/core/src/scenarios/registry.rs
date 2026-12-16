@@ -111,6 +111,9 @@ pub const PHOENIX_ETERNAL_OVERRIDES_CONTENT: &str =
 pub const OPENBOOK_V2_IDL_CONTENT: &str = include_str!("./protocols/openbook/v2/idl.json");
 pub const OPENBOOK_V2_OVERRIDES_CONTENT: &str =
     include_str!("./protocols/openbook/v2/overrides.yaml");
+pub const PANCAKESWAP_V1_IDL_CONTENT: &str = include_str!("./protocols/pancakeswap/v1/idl.json");
+pub const PANCAKESWAP_V1_OVERRIDES_CONTENT: &str =
+    include_str!("./protocols/pancakeswap/v1/overrides.yaml");
 
 /// Registry for managing override templates loaded from YAML files
 #[derive(Clone, Debug, Default)]
@@ -180,6 +183,7 @@ impl TemplateRegistry {
         default.load_pump_overrides();
         default.load_phoenix_overrides();
         default.load_openbook_overrides();
+        default.load_pancakeswap_overrides();
         if let Err(e) = default.check_keep_alive_imports() {
             panic!("unable to load the override templates: {e}");
         }
@@ -424,6 +428,14 @@ impl TemplateRegistry {
             OPENBOOK_V2_IDL_CONTENT,
             OPENBOOK_V2_OVERRIDES_CONTENT,
             "openbook",
+        );
+    }
+
+    pub fn load_pancakeswap_overrides(&mut self) {
+        self.load_protocol_overrides(
+            PANCAKESWAP_V1_IDL_CONTENT,
+            PANCAKESWAP_V1_OVERRIDES_CONTENT,
+            "pancakeswap",
         );
     }
 
@@ -938,11 +950,12 @@ templates:
         // + Raydium CPMM (2) + Meteora (DLMM 1, DAMM v2 2)
         // + Kamino (Lend 17, Scope 3, Farms 5, Swap 2, Vault 5, Liquidity 4 = 36)
         // + Whirlpool (2) + SPL Token (2) + Pump (2) + PumpSwap (3) + GoonFi (4) + HumidiFi (3)
-        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2) = 94
+        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2)
+        // + PancakeSwap CLMM (2) = 96
         assert_eq!(
             registry.count(),
-            94,
-            "Registry should load 94 templates total"
+            96,
+            "Registry should load 96 templates total"
         );
 
         assert!(registry.contains("pyth-price-feed-v2"));
@@ -1069,6 +1082,8 @@ templates:
 
         assert!(registry.contains("openbook-v2-market-custom"));
         assert!(registry.contains("openbook-v2-open-orders"));
+        assert!(registry.contains("pancakeswap-clmm-pool-state"));
+        assert!(registry.contains("pancakeswap-clmm-amm-config"));
     }
 
     #[test]
@@ -1661,6 +1676,12 @@ templates: []
             openbook_accounts,
             BTreeSet::from(["Market", "OpenOrdersAccount"]),
             "OpenBook v2 templates cover the Market and OpenOrdersAccount accounts"
+        );
+        let pancakeswap_templates = registry.by_protocol("PancakeSwap");
+        assert_eq!(
+            pancakeswap_templates.len(),
+            2,
+            "Should have 2 PancakeSwap templates"
         );
     }
 
