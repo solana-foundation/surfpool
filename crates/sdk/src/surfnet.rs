@@ -14,6 +14,7 @@ use solana_rpc_client::rpc_client::RpcClient;
 use solana_signer::Signer;
 use surfpool_core::surfnet::{
     locker::SurfnetSvmLocker,
+    remote::SurfnetRemoteClient,
     svm::{SurfnetSvm, SurfnetSvmConfig},
 };
 use surfpool_types::{
@@ -22,7 +23,7 @@ use surfpool_types::{
 };
 
 use crate::{
-    Cheatcodes,
+    Cheatcodes, Vm,
     error::{SurfnetError, SurfnetResult},
 };
 
@@ -53,6 +54,7 @@ pub struct SurfnetBuilder {
     payer: Option<Keypair>,
     feature_config: SvmFeatureConfig,
     cheatcode_lock: Option<CheatcodeFilter>,
+    secret_path: Option<String>,
     snapshots: Vec<SnapshotSource>,
     instruction_profiling: bool,
     max_profiles: usize,
@@ -77,6 +79,7 @@ impl Default for SurfnetBuilder {
             payer: None,
             feature_config: SvmFeatureConfig::default(),
             cheatcode_lock: None,
+            secret_path: None,
             snapshots: vec![],
             instruction_profiling: true,
             max_profiles: DEFAULT_PROFILING_MAP_CAPACITY,
@@ -180,9 +183,10 @@ impl SurfnetBuilder {
     /// [`CheatcodeFilter::all`] locks the whole surfnet: every `surfnet_*`
     /// method, `requestAirdrop`, the `snapshotSubscribe` WebSocket import,
     /// and the admin methods that stop the surfnet or load plugins, so it behaves like a plain validator RPC for every
-    /// client. [`CheatcodeFilter::list`] locks only those methods;
+    /// client. [`CheatcodeFilter::list`] locks only those methods, which may be
+    /// `surfnet_*` methods or the non-`surfnet_*` methods above;
     /// [`Self::start`] fails with [`SurfnetError::Startup`] if one of them
-    /// isn't a cheatcode.
+    /// can't be locked.
     ///
     /// Startup airdrops (the payer, [`Self::airdrop_addresses`]) still land,
     /// and [`Surfnet::stop`] still works: neither goes through RPC. To set up
@@ -202,6 +206,19 @@ impl SurfnetBuilder {
     /// ```
     pub fn lock_cheatcodes(mut self, cheatcodes: CheatcodeFilter) -> Self {
         self.cheatcode_lock = Some(cheatcodes);
+        self
+    }
+
+    /// Serve RPC only at `/<secret>`, on both the HTTP and WebSocket ports.
+    /// Requests to any other path get a 404 before any method runs, so a
+    /// process that can reach the port but doesn't know the secret can't
+    /// call the surfnet at all, standard methods included. [`Surfnet::rpc_url`]
+    /// and [`Surfnet::ws_url`] carry the path, so everything built from them
+    /// (including [`Surfnet::cheatcodes`]) keeps working.
+    ///
+    /// Use a long random secret: it's the only thing that keeps the port private.
+    pub fn secret_path(mut self, secret: impl Into<String>) -> Self {
+        self.secret_path = Some(secret.into());
         self
     }
 
@@ -243,14 +260,35 @@ impl SurfnetBuilder {
             payer,
             feature_config,
             cheatcode_lock,
+            secret_path,
             snapshots,
             instruction_profiling,
             max_profiles,
         } = self;
+        // The remote a surfnet's VM fetches missing accounts from, as its
+        // runloop does: the given RPC, mainnet's by default.
+        let remote = match offline_mode {
+            true => None,
+            false => {
+                let url = remote_rpc_url
+                    .clone()
+                    .unwrap_or_else(|| surfpool_types::DEFAULT_MAINNET_RPC_URL.to_string());
+                Some(SurfnetRemoteClient::try_new(&url).map_err(|e| {
+                    SurfnetError::Startup(format!("remote RPC client for {url}: {e}"))
+                })?)
+            }
+        };
         if let Some(lock) = &cheatcode_lock {
             lock.validate()
                 .map_err(|e| SurfnetError::Startup(format!("cannot lock cheatcodes: {e}")))?;
         }
+        let rpc_secret = RpcConfig {
+            secret_path: secret_path.clone(),
+            ..Default::default()
+        };
+        rpc_secret
+            .validate_secret_path()
+            .map_err(SurfnetError::Startup)?;
         let payer = payer.unwrap_or_else(Keypair::new);
         let snapshot = merge_snapshots(snapshots)?;
 
@@ -291,13 +329,15 @@ impl SurfnetBuilder {
                 bind_port,
                 ws_port,
                 cheatcode_lock,
+                secret_path,
                 ..Default::default()
             },
             ..Default::default()
         };
 
-        let rpc_url = format!("http://{bind_host}:{bind_port}");
-        let ws_url = format!("ws://{bind_host}:{ws_port}");
+        let path = rpc_secret.secret_path_prefix();
+        let rpc_url = format!("http://{bind_host}:{bind_port}{path}");
+        let ws_url = format!("ws://{bind_host}:{ws_port}{path}");
 
         let svm_config = SurfnetSvmConfig {
             surfnet_id: surfpool_config.simnets[0].surfnet_id.clone(),
@@ -347,6 +387,7 @@ impl SurfnetBuilder {
             simnet_commands_tx,
             simnet_events_rx,
             svm_locker,
+            remote,
             instance_id: uuid::Uuid::new_v4().to_string(),
             stopped: false,
         })
@@ -367,8 +408,9 @@ pub struct Surfnet {
     payer: Keypair,
     simnet_commands_tx: Sender<SimnetCommand>,
     simnet_events_rx: Receiver<SimnetEvent>,
-    #[allow(dead_code)] // retained for future direct profiling access
     svm_locker: SurfnetSvmLocker,
+    /// Where [`Vm::fetch_transaction_accounts`] fetches from, when online.
+    remote: Option<SurfnetRemoteClient>,
     instance_id: String,
     stopped: bool,
 }
@@ -402,6 +444,16 @@ impl Surfnet {
     /// The pre-funded payer keypair.
     pub fn payer(&self) -> &Keypair {
         &self.payer
+    }
+
+    /// The surfnet's SVM, reached directly rather than over RPC: estimates,
+    /// account reads and writes, the clock and snapshots without a round
+    /// trip ([`crate::vm`]).
+    pub fn vm(&self) -> Vm<'_> {
+        Vm {
+            locker: &self.svm_locker,
+            remote: self.remote.as_ref(),
+        }
     }
 
     /// Access cheatcode helpers for direct state manipulation.

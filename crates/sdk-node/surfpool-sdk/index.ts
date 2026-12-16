@@ -1,5 +1,6 @@
 import {
   ClockValue,
+  CuEstimate,
   DeployOptions as DeployOptionsInner,
   EpochInfoValue,
   KeypairInfo,
@@ -10,10 +11,12 @@ import {
   StreamAccountOptions,
   Surfnet as SurfnetInner,
   SurfnetConfig as SurfnetConfigInner,
+  VmClock,
 } from "./internal";
 
 export {
   ClockValue,
+  CuEstimate,
   EpochInfoValue,
   KeypairInfo,
   ResetAccountOptions,
@@ -21,6 +24,7 @@ export {
   SimnetEventValue,
   SolAccountFunding,
   StreamAccountOptions,
+  VmClock,
 } from "./internal";
 
 export type ByteArrayLike = Uint8Array | number[];
@@ -95,6 +99,19 @@ export class Surfnet {
    */
   stop(): void {
     this.inner.stop();
+  }
+
+  /**
+   * The surfnet's SVM, reached directly rather than over RPC: estimates,
+   * the clock and snapshots without a round trip.
+   *
+   * ```ts
+   * surfnet.vm.fetchTransactionAccounts(tx);
+   * const { unitsConsumed, logs } = surfnet.vm.estimateTransactionCu(tx);
+   * ```
+   */
+  get vm(): SurfnetVm {
+    return new SurfnetVm(this.inner);
   }
 
   /** Drain buffered simnet events into plain JS objects. */
@@ -208,6 +225,50 @@ export class Surfnet {
   /** Generate a new random keypair. */
   static newKeypair(): KeypairInfo {
     return SurfnetInner.newKeypair();
+  }
+}
+
+/** A surfnet's SVM, past its RPC layer: see {@link Surfnet.vm}. */
+export class SurfnetVm {
+  private inner: SurfnetInner;
+
+  /** @internal */
+  constructor(inner: SurfnetInner) {
+    this.inner = inner;
+  }
+
+  /**
+   * Fetch from the surfnet's remote the accounts a transaction names that
+   * the SVM doesn't hold (its keys, lookup tables and program data), as
+   * processing it over RPC would. Returns how many accounts it names;
+   * offline, fetches nothing.
+   */
+  fetchTransactionAccounts(transaction: ByteArrayLike): number {
+    return this.inner.vmFetchTransactionAccounts(Array.from(transaction));
+  }
+
+  /**
+   * Run a transaction (its wire bytes) against the SVM's accounts and say
+   * what it used: no signature or blockhash check, nothing fetched, no
+   * account changed.
+   */
+  estimateTransactionCu(transaction: ByteArrayLike): CuEstimate {
+    return this.inner.vmEstimateTransactionCu(Array.from(transaction));
+  }
+
+  /** Move the SVM's slot and time together. The slot only moves forward. */
+  setClock(slot: number, unixTimestamp: number): VmClock {
+    return this.inner.vmSetClock(slot, unixTimestamp);
+  }
+
+  /** The Clock sysvar the SVM's transactions read. */
+  clock(): VmClock {
+    return this.inner.vmClock();
+  }
+
+  /** Every restorable account the SVM holds, as `surfnet_exportSnapshot` JSON. */
+  exportSnapshot(): Record<string, unknown> {
+    return JSON.parse(this.inner.vmExportSnapshot());
   }
 }
 

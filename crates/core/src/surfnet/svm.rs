@@ -7,7 +7,7 @@ use std::{
     },
     str::FromStr,
     sync::Arc,
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 use agave_feature_set::FeatureSet;
@@ -103,7 +103,7 @@ use crate::{
     helpers::time_travel::{clock_for_slot, timestamp_seconds},
     rpc::utils::convert_transaction_metadata_from_canonical,
     scenarios::{
-        TemplateRegistry, account_data_values,
+        account_data_values,
         keep_alive::{KeepAliveBinding, KeepAliveSource},
         protocols::phoenix_eternal::v1::state_builder::{
             prepare_phoenix_override, write_all_or_none,
@@ -534,6 +534,13 @@ impl ReadSlot {
 #[allow(deprecated)]
 use solana_sysvar::recent_blockhashes::MAX_ENTRIES;
 
+/// Largest snapshot body [`SurfnetSvm::fetch_snapshot_from_url`] will download.
+const MAX_SNAPSHOT_DOWNLOAD_BYTES: usize = 256 * 1024 * 1024;
+/// Time allowed to establish a connection to a snapshot URL.
+const SNAPSHOT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Time allowed for a whole snapshot download, from request to last byte.
+const SNAPSHOT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
 #[allow(deprecated)]
 pub const MAX_RECENT_BLOCKHASHES_STANDARD: usize = MAX_ENTRIES;
 
@@ -685,6 +692,9 @@ pub struct SurfnetSvm {
     /// The accounts keep-alive rewrites every slot, from the slot a scenario's override first
     /// touched them. Kept in memory only, so a restart on a persistent database stops keep-alive.
     pub keep_alive_bindings: BTreeSet<KeepAliveBinding>,
+    /// Scripts called once per slot, which read the chain and queue overrides
+    /// ([`crate::scenarios::script`]).
+    pub scenario_scripts: crate::scenarios::script::ScenarioScripts,
     /// Tracks accounts that should not be downloaded from the remote RPC.
     /// This includes accounts explicitly closed locally and accounts marked offline via cheatcodes.
     /// The key is the account pubkey as a string. If `include_owned_accounts` is true,
@@ -986,6 +996,8 @@ impl SurfnetSvm {
             streamed_accounts: OverlayStorage::wrap(self.streamed_accounts.clone_box()),
             scheduled_overrides: OverlayStorage::wrap(self.scheduled_overrides.clone_box()),
             keep_alive_bindings: self.keep_alive_bindings.clone(),
+            // A sandbox confirms no blocks of its own, so it runs no scripts.
+            scenario_scripts: Default::default(),
 
             // Clone non-storage fields normally
             transactions_queued_for_confirmation: self.transactions_queued_for_confirmation.clone(),
@@ -1071,12 +1083,13 @@ impl SurfnetSvm {
     }
 
     fn register_builtin_template_idls(&mut self) {
-        let registry = TemplateRegistry::new();
-        let templates = registry.templates.into_values();
-        for template in templates.chain(registry.keep_alive_templates.into_values()) {
+        // The bundled registry is parsed once per process; the HTTP server shares it.
+        let registry = template_registry();
+        let templates = registry.templates.values();
+        for template in templates.chain(registry.keep_alive_templates.values()) {
             // Templates for programs with no IDL have nothing to register; they write through
             // `raw_layout` instead.
-            let Some(idl) = template.idl else {
+            let Some(idl) = &template.idl else {
                 continue;
             };
             // Templates of one program share its IDL, and a persistent store keeps the IDLs of
@@ -1094,11 +1107,11 @@ impl SurfnetSvm {
             if newest.is_some()
                 && effective
                     .take_while(|v| Some(v.0) == newest)
-                    .all(|v| v.1 == idl)
+                    .all(|v| &v.1 == idl)
             {
                 continue;
             }
-            let _ = self.register_idl(idl, None);
+            let _ = self.register_idl(idl.clone(), None);
         }
     }
 
@@ -1497,6 +1510,7 @@ impl SurfnetSvm {
             recent_blockhashes: VecDeque::new(),
             scheduled_overrides: scheduled_overrides_db,
             keep_alive_bindings: BTreeSet::new(),
+            scenario_scripts: Default::default(),
             offline_accounts: offline_accounts_db,
             genesis_slot: default_genesis_slot,
             genesis_updated_at: updated_at,
@@ -2717,6 +2731,7 @@ impl SurfnetSvm {
         self.streamed_accounts.clear()?;
         self.scheduled_overrides.clear()?;
         self.keep_alive_bindings.clear();
+        self.scenario_scripts.clear();
 
         let current_time = chrono::Utc::now().timestamp_millis() as u64;
         self.updated_at = current_time;
@@ -5024,18 +5039,50 @@ impl SurfnetSvm {
         (tx, rx)
     }
 
+    /// Downloads a JSON account snapshot from `snapshot_url` and parses it.
+    ///
+    /// Fails if the server returns a non-success status, takes longer than
+    /// 10 seconds to connect or 5 minutes to finish, or sends a body larger
+    /// than 256 MiB.
     pub async fn fetch_snapshot_from_url(
         snapshot_url: &str,
     ) -> Result<
         std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>>,
         Box<dyn std::error::Error + Send + Sync>,
     > {
-        let response = reqwest::get(snapshot_url).await?;
-        let text = response.text().await?;
+        Self::fetch_snapshot_from_url_with_limit(snapshot_url, MAX_SNAPSHOT_DOWNLOAD_BYTES).await
+    }
 
-        // Parse the JSON snapshot data
+    async fn fetch_snapshot_from_url_with_limit(
+        snapshot_url: &str,
+        max_bytes: usize,
+    ) -> Result<
+        std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        let client = reqwest::Client::builder()
+            .connect_timeout(SNAPSHOT_CONNECT_TIMEOUT)
+            .timeout(SNAPSHOT_DOWNLOAD_TIMEOUT)
+            .build()?;
+        let mut response = client.get(snapshot_url).send().await?.error_for_status()?;
+
+        let too_large = || format!("snapshot exceeds the {max_bytes}-byte download limit");
+        // Content-Length is only an early rejection; the streamed byte count
+        // below is what enforces the limit.
+        let declared_len = response.content_length();
+        if declared_len.is_some_and(|len| len > max_bytes as u64) {
+            return Err(too_large().into());
+        }
+        let mut body = Vec::with_capacity(declared_len.unwrap_or(0) as usize);
+        while let Some(chunk) = response.chunk().await? {
+            if body.len() + chunk.len() > max_bytes {
+                return Err(too_large().into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+
         let snapshot: std::collections::BTreeMap<String, Option<surfpool_types::AccountSnapshot>> =
-            serde_json::from_str(&text)?;
+            serde_json::from_slice(&body)?;
 
         Ok(snapshot)
     }
@@ -5492,27 +5539,104 @@ impl SurfnetSvm {
         Ok(fixtures)
     }
 
-    /// Registers a scenario for execution by scheduling its overrides
+    /// Calls every scenario script due at the slot that just opened, in registration order.
+    /// A script's account writes land before the next script runs; the overrides it queues join
+    /// the slot's scheduled ones, which [`Self::materialize_overrides`] applies next. A script
+    /// that fails, or a write that does, is reported and never stops the slot.
+    pub fn run_scenario_scripts(&mut self) {
+        if self.scenario_scripts.is_empty() {
+            return;
+        }
+        let slot = self.latest_epoch_info.absolute_slot;
+        // The scripts read `self`, so they leave it for the calls.
+        let mut scripts = std::mem::take(&mut self.scenario_scripts);
+        scripts.retire(slot);
+        for index in 0..scripts.len() {
+            if let Some(run) = scripts.run_at(index, self, slot) {
+                self.apply_script_run(run, slot);
+            }
+        }
+        self.scenario_scripts = scripts;
+    }
+
+    fn apply_script_run(&mut self, run: crate::scenarios::script::ScriptRun, slot: Slot) {
+        use crate::scenarios::script::Action;
+
+        for line in run.logs {
+            self.simnet_events_tx
+                .info(format!("[{}] {}", run.name, line));
+        }
+        if let Some(error) = run.error {
+            let disabled = if run.disabled {
+                " (script disabled)"
+            } else {
+                ""
+            };
+            self.simnet_events_tx.warn(format!(
+                "Scenario script {} failed at slot {}{}: {}",
+                run.name, slot, disabled, error
+            ));
+            return;
+        }
+        let mut queued = Vec::new();
+        for action in run.actions {
+            match action {
+                Action::Override(instance) => queued.push(*instance),
+                Action::SetAccount(pubkey, account) => {
+                    // As a scheduled override's write: Geyser plugins hear of it too.
+                    if let Err(e) = self.set_scenario_override_account(&pubkey, account, slot) {
+                        self.simnet_events_tx.warn(format!(
+                            "Scenario script {} could not write {} at slot {}: {}",
+                            run.name, pubkey, slot, e
+                        ));
+                    }
+                }
+            }
+        }
+        if queued.is_empty() {
+            return;
+        }
+        let stored = self.scheduled_overrides.get(&slot).and_then(|scheduled| {
+            let mut slot_overrides = scheduled.unwrap_or_default();
+            slot_overrides.extend(queued);
+            self.scheduled_overrides.store(slot, slot_overrides)
+        });
+        if let Err(e) = stored {
+            self.simnet_events_tx.warn(format!(
+                "Scenario script {} could not queue its overrides at slot {}: {}",
+                run.name, slot, e
+            ));
+        }
+    }
+
+    /// Registers a scenario for execution by scheduling its overrides and installing its scripts.
     ///
     /// The `slot` parameter is the base slot from which relative override slot heights are calculated.
     /// If not provided, uses the current slot.
+    ///
+    /// A scenario that is refused changes nothing: its scripts are compiled and its overrides'
+    /// slots are checked before any of them is registered, so the scripts already running, some
+    /// perhaps under the same ids, go on as they were.
     pub fn register_scenario(
         &mut self,
         scenario: surfpool_types::Scenario,
         slot: Option<Slot>,
     ) -> SurfpoolResult<()> {
+        use crate::scenarios::script::ScenarioScripts;
+
         // Use provided slot or current slot as the base for relative slot heights
         let base_slot = slot.unwrap_or(self.latest_epoch_info.absolute_slot);
 
         info!(
-            "Registering scenario: {} ({}) with {} overrides at base slot {}",
+            "Registering scenario: {} ({}) with {} overrides and {} scripts at base slot {}",
             scenario.name,
             scenario.id,
             scenario.overrides.len(),
+            scenario.scripts.len(),
             base_slot
         );
 
-        // Every slot is checked before anything is stored, so a bad override leaves no partial plan.
+        // Everything that can refuse the scenario, first.
         let mut scheduled = Vec::with_capacity(scenario.overrides.len());
         for override_instance in scenario.overrides {
             let scenario_relative_slot = override_instance.scenario_relative_slot;
@@ -5525,12 +5649,21 @@ impl SurfnetSvm {
             })?;
             scheduled.push((absolute_slot, override_instance));
         }
+        let scripts = scenario
+            .scripts
+            .into_iter()
+            .map(|script| {
+                ScenarioScripts::load(script, base_slot)
+                    .map_err(|error| SurfpoolError::invalid_params(error.to_string()))
+            })
+            .collect::<SurfpoolResult<Vec<_>>>()?;
 
+        // Only storage can fail from here. The scripts go in last, so a scenario whose
+        // overrides could not all be stored runs no script against half a schedule.
         for (absolute_slot, override_instance) in scheduled {
-            let scenario_relative_slot = override_instance.scenario_relative_slot;
             debug!(
                 "Scheduling override at absolute slot {} (base {} + relative {})",
-                absolute_slot, base_slot, scenario_relative_slot
+                absolute_slot, base_slot, override_instance.scenario_relative_slot
             );
 
             let mut slot_overrides = self
@@ -5541,6 +5674,7 @@ impl SurfnetSvm {
             self.scheduled_overrides
                 .store(absolute_slot, slot_overrides)?;
         }
+        self.scenario_scripts.install(scripts);
 
         Ok(())
     }
@@ -7232,7 +7366,7 @@ mod tests {
         let epoch_schedule = svm.inner.get_sysvar::<EpochSchedule>();
         assert!(!epoch_schedule.warmup);
 
-        let registry = TemplateRegistry::new();
+        let registry = crate::scenarios::TemplateRegistry::new();
         let mut checked = 0usize;
         for (_, template) in registry.templates {
             // Templates for programs that publish no IDL have nothing to register.
@@ -9576,6 +9710,7 @@ mod tests {
             description: String::new(),
             tags: vec![],
             overrides: vec![far],
+            scripts: vec![],
         };
 
         assert!(
@@ -10054,5 +10189,63 @@ mod tests {
             vec![other],
             "only the written account stops"
         );
+    }
+
+    /// Serves one HTTP response with a chunked body and no Content-Length,
+    /// so only the streamed byte count can reveal the body's size.
+    async fn serve_chunked_once(chunks: Vec<Vec<u8>>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let _ = socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            for chunk in chunks {
+                let _ = socket
+                    .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                    .await;
+                let _ = socket.write_all(&chunk).await;
+                let _ = socket.write_all(b"\r\n").await;
+            }
+            let _ = socket.write_all(b"0\r\n\r\n").await;
+        });
+        format!("http://{addr}/snapshot.json")
+    }
+
+    #[tokio::test]
+    async fn snapshot_download_rejects_body_over_limit_without_content_length() {
+        let url = serve_chunked_once(vec![vec![b' '; 600], vec![b' '; 600]]).await;
+
+        let err = SurfnetSvm::fetch_snapshot_from_url_with_limit(&url, 1024)
+            .await
+            .unwrap_err();
+
+        assert!(
+            err.to_string().contains("download limit"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_download_parses_body_within_limit() {
+        let url = serve_chunked_once(vec![
+            b"{\"11111111111111111111111111111111\":".to_vec(),
+            b"null}".to_vec(),
+        ])
+        .await;
+
+        let snapshot = SurfnetSvm::fetch_snapshot_from_url_with_limit(&url, 1024)
+            .await
+            .unwrap();
+
+        assert_eq!(snapshot.len(), 1);
+        assert!(snapshot["11111111111111111111111111111111"].is_none());
     }
 }

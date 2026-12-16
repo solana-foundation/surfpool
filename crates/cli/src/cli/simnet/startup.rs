@@ -10,7 +10,7 @@ use notify::{
 };
 use solana_pubkey::Pubkey;
 use surfpool_types::{
-    SimnetCommand, SimnetEventsTx, StartupError, SurfnetStartupPhase, SurfnetStartupTask,
+    RpcConfig, SimnetCommand, SimnetEventsTx, StartupError, SurfnetStartupPhase, SurfnetStartupTask,
 };
 use txtx_core::{
     kit::{
@@ -136,23 +136,10 @@ pub(super) fn watch_startup_until_completion(
 
 /// Bounded wait for the seal round-trip. Generous rather than tight: the
 /// runloop emits `SimnetEvent::CoreStarted` immediately before entering the
-/// command loop on the same task, and the CLI waits for Ready before
-/// planning, so the loop is provably alive at every call site. A timeout
+/// command loop on the same task, and the CLI waits for that event before
+/// sealing, so the loop is provably alive at every call site. A timeout
 /// here means the loop is dead or wedged, not merely slow.
 const SEAL_STARTUP_PLAN_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// How startup planning failed, split at the seal boundary because the two
-/// halves demand different responses from the caller.
-pub(super) enum StartupPlanFailure {
-    /// Planning failed before the plan was sealed. The startup state
-    /// machine (`SurfnetStartupStatus`) is reachable and still in
-    /// Planning-unsealed, so the caller can (and must) drive it to Failed;
-    /// the watchdog policy then decides fatality.
-    Planning(String),
-    /// The seal did not take. Which half failed decides what is knowable
-    /// afterwards, so the two arrive separately.
-    Sealing(SealFailure),
-}
 
 /// The two ways sealing fails, which differ in what they leave known.
 pub(super) enum SealFailure {
@@ -192,23 +179,33 @@ pub(super) fn seal_startup_plan(
 /// Everything the planner learned about the project before sealing: the task
 /// list to seal, the work to dispatch, and the context the artifact watcher
 /// needs to re-execute runbooks later.
-struct StartupPlan {
+pub(super) struct StartupPlan {
     progress_tx: Sender<BlockEvent>,
-    progress_rx: Receiver<BlockEvent>,
+    /// Progress of the startup runbooks, for the frontend to display.
+    pub(super) progress_rx: Receiver<BlockEvent>,
     futures: RunbookExecutionFutures,
     clone_pubkeys: Vec<Pubkey>,
     startup_tasks: Vec<SurfnetStartupTask>,
     base_location: FileLocation,
-    on_disk_runbook_data: Option<(FileLocation, Vec<String>)>,
-    in_memory_runbook_data: Option<(String, RunbookSources, WorkspaceManifest)>,
-    runbook_input: Vec<String>,
+    runbooks: StartupRunbooks,
     dev_skill_install: Option<DevSkillInstall>,
+}
+
+/// The startup runbooks and what they run against: executed once at
+/// startup, and again by the artifact watcher.
+#[derive(Clone)]
+struct StartupRunbooks {
+    on_disk: Option<(FileLocation, Vec<String>)>,
+    in_memory: Option<(String, RunbookSources, WorkspaceManifest)>,
+    inputs: Vec<String>,
+    /// The surfnet they deploy to: a secret path closes its root URL.
+    surfnet_rpc: RpcConfig,
 }
 
 /// Inspects the project, scaffolds runbooks as the execution mode requires,
 /// and assembles the startup plan. Never touches the startup machine: a
 /// failure leaves it in Planning-unsealed for the caller to fail explicitly.
-async fn plan_startup(
+pub(super) async fn plan_startup(
     cmd: &StartSimnet,
     simnet_events_tx: &SimnetEventsTx,
 ) -> Result<StartupPlan, String> {
@@ -299,19 +296,20 @@ async fn plan_startup(
                     &accounts,
                     &accounts_dir,
                     cmd.project.artifacts_path.as_deref(),
+                    &cmd.rpc_config().local_rpc_url(),
                 )?);
             }
             RunbookExecutionMode::ExistingOnDisk => {}
         }
     }
 
-    let futures = assemble_runbook_execution_futures(
-        &progress_tx,
-        simnet_events_tx,
-        &on_disk_runbook_data,
-        &in_memory_runbook_data,
-        &runbook_input,
-    );
+    let runbooks = StartupRunbooks {
+        on_disk: on_disk_runbook_data,
+        in_memory: in_memory_runbook_data,
+        inputs: runbook_input,
+        surfnet_rpc: cmd.rpc_config(),
+    };
+    let futures = assemble_runbook_execution_futures(&progress_tx, simnet_events_tx, &runbooks);
     let mut startup_tasks = vec![];
     if !clone_pubkeys.is_empty() {
         startup_tasks.push(SurfnetStartupTask::RemoteAccounts);
@@ -327,9 +325,7 @@ async fn plan_startup(
         clone_pubkeys,
         startup_tasks,
         base_location,
-        on_disk_runbook_data,
-        in_memory_runbook_data,
-        runbook_input,
+        runbooks,
         dev_skill_install,
     })
 }
@@ -339,29 +335,32 @@ async fn plan_startup(
 /// executing txtx runbooks) now lives in [`plan_startup`] and the
 /// runbook-execution futures; this function's job is the startup
 /// choreography around them.
-pub(super) async fn plan_and_dispatch_startup(
+/// Seals the plan and dispatches its work: account cloning to the surfnet,
+/// runbook executions to a worker thread, and the artifact watcher when
+/// requested. Must run after `SimnetEvent::CoreStarted`, since the seal is
+/// a bounded round trip with the surfnet's command loop. A sealing failure
+/// is fatal to the session; everything past the seal reports through the
+/// startup state machine instead.
+pub(super) fn dispatch_startup_plan(
     cmd: &StartSimnet,
+    plan: StartupPlan,
     simnet_events_tx: &SimnetEventsTx,
     simnet_commands_tx: &Sender<SimnetCommand>,
-) -> Result<Receiver<BlockEvent>, StartupPlanFailure> {
+) -> Result<(), SealFailure> {
     let StartupPlan {
         progress_tx,
-        progress_rx,
+        progress_rx: _,
         futures,
         clone_pubkeys,
         startup_tasks,
         base_location,
-        on_disk_runbook_data,
-        in_memory_runbook_data,
-        runbook_input,
+        runbooks,
         dev_skill_install,
-    } = plan_startup(cmd, simnet_events_tx)
-        .await
-        .map_err(StartupPlanFailure::Planning)?;
+    } = plan;
 
     // Seal before dispatching anything: from here on, only the registered
     // tasks' transitions can move readiness.
-    seal_startup_plan(simnet_commands_tx, startup_tasks).map_err(StartupPlanFailure::Sealing)?;
+    seal_startup_plan(simnet_commands_tx, startup_tasks)?;
 
     // One choreography for all startup tasks: the submitter sends
     // StartStartupTask before dispatching the work, and the worker reports
@@ -449,9 +448,7 @@ pub(super) async fn plan_and_dispatch_startup(
             cmd.project.artifacts_path.clone(),
             progress_tx,
             simnet_events_tx.clone(),
-            on_disk_runbook_data,
-            in_memory_runbook_data,
-            runbook_input,
+            runbooks,
         ) {
             simnet_events_tx.warn(format!(
                 "Failed to watch deploy artifacts for changes: {error}"
@@ -459,7 +456,7 @@ pub(super) async fn plan_and_dispatch_startup(
         }
     }
 
-    Ok(progress_rx)
+    Ok(())
 }
 
 fn report_dev_skill_install(outcome: DevSkillInstallOutcome, events_tx: &SimnetEventsTx) {
@@ -478,9 +475,7 @@ fn spawn_artifact_watcher(
     artifacts_path: Option<String>,
     progress_tx: Sender<BlockEvent>,
     simnet_events_tx: SimnetEventsTx,
-    on_disk_runbook_data: Option<(FileLocation, Vec<String>)>,
-    in_memory_runbook_data: Option<(String, RunbookSources, WorkspaceManifest)>,
-    runbook_input: Vec<String>,
+    runbooks: StartupRunbooks,
 ) -> Result<(), String> {
     let _handle = hiro_system_kit::thread_named("Watch Filesystem")
         .spawn(move || {
@@ -543,13 +538,8 @@ fn spawn_artifact_watcher(
                     continue;
                 }
 
-                let futures = assemble_runbook_execution_futures(
-                    &progress_tx,
-                    &simnet_events_tx,
-                    &on_disk_runbook_data,
-                    &in_memory_runbook_data,
-                    &runbook_input,
-                );
+                let futures =
+                    assemble_runbook_execution_futures(&progress_tx, &simnet_events_tx, &runbooks);
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     hiro_system_kit::nestable_block_on(join_all(futures))
                 }));
@@ -566,14 +556,12 @@ type RunbookExecutionFutures =
 fn assemble_runbook_execution_futures(
     progress_tx: &Sender<BlockEvent>,
     simnet_events_tx: &SimnetEventsTx,
-    on_disk_runbook_data: &Option<(FileLocation, Vec<String>)>,
-    in_memory_runbook_data: &Option<(String, RunbookSources, WorkspaceManifest)>,
-    runbook_input: &[String],
+    runbooks: &StartupRunbooks,
 ) -> RunbookExecutionFutures {
     let mut futures: RunbookExecutionFutures = vec![];
     let simnet_events_tx_copy = simnet_events_tx.clone();
     let do_setup_logger = false;
-    if let Some((runbook_id, runbook_sources, manifest)) = in_memory_runbook_data {
+    if let Some((runbook_id, runbook_sources, manifest)) = &runbooks.in_memory {
         // Clone owned values so all arguments are 'static
         let runbook_id_owned = runbook_id.clone();
         let runbook_sources_owned = runbook_sources.clone();
@@ -589,7 +577,7 @@ fn assemble_runbook_execution_futures(
         )));
     }
 
-    if let Some((file_location, runbooks_ids_to_execute)) = on_disk_runbook_data {
+    if let Some((file_location, runbooks_ids_to_execute)) = &runbooks.on_disk {
         let file_location_owned = file_location.clone();
         let runbooks_ids_to_execute_owned = runbooks_ids_to_execute.clone();
         let simnet_events_tx_copy = simnet_events_tx.clone();
@@ -601,10 +589,11 @@ fn assemble_runbook_execution_futures(
                 {
                     let mut ec = ExecuteRunbook::default_localnet(&runbook_id_owned)
                         .with_manifest_path(file_location_owned.to_string());
-                    ec.inputs = runbook_input.to_vec();
+                    ec.inputs = runbooks.inputs.clone();
                     ec
                 },
                 do_setup_logger,
+                Some(runbooks.surfnet_rpc.clone()),
             )));
         }
     }

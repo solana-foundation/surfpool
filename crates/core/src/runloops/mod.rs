@@ -183,20 +183,15 @@ pub(crate) fn unload_plugin_by_name(
 fn check_port_availability(addr: SocketAddr, server_type: &str) -> Result<(), String> {
     match std::net::TcpListener::bind(addr) {
         Ok(_listener) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            let msg = format!(
-                "{} port {} is already in use. Try --port or --ws-port to use a different port.",
-                server_type,
-                addr.port()
-            );
-            eprintln!("Error: {}", msg);
-            Err(msg)
-        }
-        Err(e) => {
-            let msg = format!("Failed to bind {} server to {}: {}", server_type, addr, e);
-            eprintln!("Error: {}", msg);
-            Err(msg)
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Err(format!(
+            "{} port {} is already in use. Try --port or --ws-port to use a different port.",
+            server_type,
+            addr.port()
+        )),
+        Err(e) => Err(format!(
+            "Failed to bind {} server to {}: {}",
+            server_type, addr, e
+        )),
     }
 }
 
@@ -207,9 +202,19 @@ pub async fn start_local_surfnet_runloop(
     simnet_commands_rx: Receiver<SimnetCommand>,
     geyser_events_rx: Receiver<GeyserEvent>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // The snapshot is read once, to load it below. Taken out of the config,
+    // it is dropped once loaded instead of living as long as the surfnet,
+    // twice (the config and the copy the loop keeps of it): its accounts'
+    // data as base64 text, hundreds of megabytes for a large snapshot.
+    let snapshot = config
+        .simnets
+        .first_mut()
+        .map(|simnet| std::mem::take(&mut simnet.snapshot))
+        .unwrap_or_default();
     let Some(simnet) = config.simnets.first() else {
         return Ok(());
     };
+    config.rpc.validate_secret_path()?;
     if let Some(lock) = &config.rpc.cheatcode_lock {
         lock.validate()
             .map_err(|e| format!("cannot lock cheatcodes: {e}"))?;
@@ -263,10 +268,10 @@ pub async fn start_local_surfnet_runloop(
     svm_locker.airdrop_pubkeys(simnet.airdrop_token_amount, &simnet.airdrop_addresses);
 
     // Load snapshot accounts if provided
-    if !simnet.snapshot.is_empty() {
+    if !snapshot.is_empty() {
         match svm_locker
             .load_snapshot_with_options(
-                &simnet.snapshot,
+                &snapshot,
                 remote_rpc_client.as_ref(),
                 CommitmentConfig::confirmed(),
                 simnet.strict_snapshot,
@@ -292,6 +297,7 @@ pub async fn start_local_surfnet_runloop(
             }
         }
     }
+    drop(snapshot);
 
     // Plugins see the end of startup and the open slot before RPC binds, so no traffic can
     // send data for a slot they don't track yet.
@@ -300,9 +306,18 @@ pub async fn start_local_surfnet_runloop(
         svm.announce_open_slot();
     });
 
-    let tpu_server = start_tpu_quic_server(&config.rpc, &simnet_commands_tx, &svm_locker)?;
-    // Before the RPC servers start: `getClusterNodes` advertises the port TPU actually bound.
-    config.rpc.tpu_quic_port = tpu_server.local_addr().port();
+    // A secret path keeps the surfnet private to whoever knows it, but TPU
+    // QUIC has no path to check: anything that reached its port could send
+    // transactions around the secret. So a surfnet with a secret has no TPU.
+    let tpu_server = match config.rpc.secret_path {
+        Some(_) => None,
+        None => {
+            let server = start_tpu_quic_server(&config.rpc, &simnet_commands_tx, &svm_locker)?;
+            // Before the RPC servers start: `getClusterNodes` advertises the port TPU actually bound.
+            config.rpc.tpu_quic_port = server.local_addr().port();
+            Some(server)
+        }
+    };
 
     let (_rpc_handle, _ws_handle, shutdown_rpc_servers) = match start_rpc_servers_runloop(
         &config,
@@ -313,13 +328,17 @@ pub async fn start_local_surfnet_runloop(
     ) {
         Ok(started) => started,
         Err(e) => {
-            tpu_server.close();
+            if let Some(server) = tpu_server {
+                server.close();
+            }
             return Err(e.into());
         }
     };
     let shutdown_rpc_servers: Box<dyn FnOnce() + Send> = Box::new(move || {
         shutdown_rpc_servers();
-        tpu_server.close();
+        if let Some(server) = tpu_server {
+            server.close();
+        }
     });
 
     let simnet_config = simnet.clone();
@@ -488,40 +507,13 @@ pub async fn start_block_production_runloop(
 
                         // Handle PauseWithConfirmation specially
                         if let ClockCommand::PauseWithConfirmation(response_tx) = update {
-                            // Get current slot and slot_time before pausing
-                            let (current_slot, slot_time) = svm_locker.with_svm_reader(|svm_reader| {
-                                (svm_reader.latest_epoch_info.absolute_slot, svm_reader.slot_time)
-                            });
-
-                            // Send Pause to clock runloop
                             let _ = clock_command_tx.send(ClockCommand::Pause);
 
-                            // Give the clock time to process the pause command
-                            tokio::time::sleep(tokio::time::Duration::from_millis(slot_time / 2)).await;
-
-                            // Loop and check if the slot has stopped advancing
-                            let max_attempts = 10;
-                            let mut attempts = 0;
-                            loop {
-                                tokio::time::sleep(tokio::time::Duration::from_millis(slot_time)).await;
-
-                                let new_slot = svm_locker.with_svm_reader(|svm_reader| {
-                                    svm_reader.latest_epoch_info.absolute_slot
-                                });
-
-                                // If slot hasn't changed, clock has stopped
-                                if new_slot == current_slot || attempts >= max_attempts {
-                                    break;
-                                }
-
-                                attempts += 1;
-                            }
-
-                            // Read epoch info after clock has stopped
+                            // The slot is final once `clock_paused` is set. Only this loop makes
+                            // blocks and it now skips ticks, so no wait (it outlasted the 2 s timeout).
                             let epoch_info = svm_locker.with_svm_reader(|svm_reader| {
                                 svm_reader.latest_epoch_info.clone()
                             });
-                            // Send response
                             let _ = response_tx.send(epoch_info);
                         } else {
                             let _ = clock_command_tx.send(update);
@@ -1298,6 +1290,20 @@ fn start_rpc_servers_runloop(
     Ok((rpc_handle, ws_handle, shutdown_rpc_servers))
 }
 
+/// The answer to a request on any path but the surfnet's secret one: the
+/// same 404 a server with nothing there gives.
+fn not_found_action() -> jsonrpc_http_server::RequestMiddlewareAction {
+    jsonrpc_http_server::RequestMiddlewareAction::Respond {
+        should_validate_hosts: false,
+        response: Box::pin(async {
+            Ok(jsonrpc_http_server::hyper::Response::builder()
+                .status(404)
+                .body(jsonrpc_http_server::hyper::Body::empty())
+                .expect("a static response"))
+        }),
+    }
+}
+
 fn start_http_rpc_server_runloop(
     config: &SurfpoolConfig,
     middleware: SurfpoolMiddleware,
@@ -1335,8 +1341,26 @@ fn start_http_rpc_server_runloop(
     io.extend_with(rpc::bank_data::SurfpoolBankDataRpc.to_delegate());
     io.extend_with(rpc::admin::SurfpoolAdminRpc.to_delegate());
 
+    let secret_path = config
+        .rpc
+        .secret_path
+        .as_ref()
+        .map(|_| config.rpc.secret_path_prefix());
     spawn_rpc_server_thread("HTTP RPC", simnet_events_tx, move || {
         ServerBuilder::new(io)
+            .request_middleware(
+                move |request: jsonrpc_http_server::hyper::Request<
+                    jsonrpc_http_server::hyper::Body,
+                >| {
+                    match &secret_path {
+                        Some(path) if request.uri().path() != path => not_found_action(),
+                        _ => jsonrpc_http_server::RequestMiddlewareAction::Proceed {
+                            should_continue_on_invalid_cors: false,
+                            request,
+                        },
+                    }
+                },
+            )
             .cors(DomainsValidation::Disabled)
             .threads(6)
             .max_request_body_size(15 * 1024 * 1024)
@@ -1354,6 +1378,11 @@ fn start_ws_rpc_server_runloop(
         .get_ws_base_url()
         .parse::<SocketAddr>()
         .map_err(|e| e.to_string())?;
+    let secret_path = config
+        .rpc
+        .secret_path
+        .as_ref()
+        .map(|_| config.rpc.secret_path_prefix());
 
     spawn_rpc_server_thread("WebSocket RPC", simnet_events_tx, move || {
         // The pubsub handler runs async tasks, so the server carries its
@@ -1384,7 +1413,16 @@ fn start_ws_rpc_server_runloop(
 
         let sessions = WsSessions::default();
         let tracked_sessions = sessions.clone();
+        let secret_path = secret_path.clone();
         let server = WsServerBuilder::new(rpc_io)
+            .request_middleware(
+                move |request: &jsonrpc_ws_server::ws::Request| match &secret_path {
+                    Some(path) if request.resource() != path => Some(
+                        jsonrpc_ws_server::ws::Response::new(404, "Not Found", vec![]),
+                    ),
+                    _ => None,
+                },
+            )
             .session_meta_extractor(move |ctx: &RequestContext| {
                 let out = ctx.out.clone();
                 tracked_sessions.0.lock().unwrap().insert(
