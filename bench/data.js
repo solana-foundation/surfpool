@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797431766637,
+  "lastUpdate": 1797432051611,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -1979,6 +1979,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2277.7465837814893,
             "range": "2251.6..2350.3",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "102983346+92Infinitus92@users.noreply.github.com",
+            "name": "Georgi Petroff",
+            "username": "92Infinitus92"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "39bc588327e33e31cc7c1a630997c4a657a2634e",
+          "message": "fix(scenarios): bundle the published Chainlink IDL and write the round by offset (#1004)",
+          "timestamp": "2026-12-16T09:36:10-05:00",
+          "tree_id": "1bf50de20c9313fbe832fc3651a8c96173b6c11d",
+          "url": "https://github.com/solana-foundation/surfpool/commit/39bc588327e33e31cc7c1a630997c4a657a2634e"
+        },
+        "date": 1797432049948,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.2,
+            "range": "97.5..100.4",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 63235.9,
+            "range": "62688.5..64297.8",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2318.1,
+            "range": "2285.6..2416.2",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2260.953793270151,
+            "range": "2232.0..2348.2",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2325.6,
+            "range": "2275.9..2391.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2275.673537660933,
+            "range": "2216.2..2328.7",
             "unit": "tx/s"
           }
         ]
