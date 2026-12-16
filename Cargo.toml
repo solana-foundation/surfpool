@@ -195,12 +195,12 @@ surfpool-mcp = { path = "crates/mcp", default-features = false, version = "1.11.
 surfpool-types = { path = "crates/types", default-features = false, version = "1.11.0" }
 surfpool-studio-ui = { path = "crates/studio", default-features = false, version = "0.1.1" }
 
-txtx-addon-kit = "0.4.16"
+txtx-addon-kit = "0.4.17"
 txtx-addon-network-svm = { version = "0.3.24" }
 txtx-addon-network-svm-types = { version = "0.3.21" }
-txtx-core = { version = "0.4.19" }
-txtx-gql = { version = "0.3.12" }
-txtx-supervisor-ui = { version = "0.2.12", default-features = false }
+txtx-core = { version = "0.5.0" }
+txtx-gql = { version = "0.3.13" }
+txtx-supervisor-ui = { version = "0.3.0", default-features = false }
 
 [patch.crates-io]
 # Local
