@@ -3106,26 +3106,52 @@ impl SurfnetSvmLocker {
         let slot = local.context.slot;
         let local_pubkeys: HashSet<String> = local.value.iter().map(|a| a.pubkey.clone()).collect();
         let remote = remote
-            .into_iter()
+            .iter()
             .filter(|remote| !local_pubkeys.contains(&remote.pubkey))
-            .map(|RpcKeyedAccount { pubkey, account }| {
-                let pubkey = verify_pubkey(&pubkey)?;
-                let data = account.data.decode().ok_or_else(|| {
-                    SurfpoolError::invalid_account_data(pubkey, "undecodable", None::<String>)
-                })?;
-                let account = Account {
-                    lamports: account.lamports,
-                    data,
-                    owner: verify_pubkey(&account.owner)?,
-                    executable: account.executable,
-                    rent_epoch: account.rent_epoch,
-                };
+            .map(|remote| {
+                let (pubkey, account) = decode_remote_account(remote)?;
                 let mint = SurfnetSvm::token_account_mint(&account);
                 Ok(svm.account_to_rpc_keyed_account(&pubkey, &account, config, mint, slot))
             })
             .collect::<SurfpoolResult<Vec<_>>>()?;
         local.value.extend(remote);
         Ok(local)
+    }
+
+    /// Fetches the mints of the token accounts in `remote` that this surfnet doesn't hold yet,
+    /// so [`Self::merge_remote`] can encode those token accounts as `jsonParsed`.
+    ///
+    /// The datasource returns raw bytes, and parsing a token account needs its mint's decimals
+    /// and extensions, which live in the mint account. Without them the encoder falls back to
+    /// base64. Mints this surfnet already holds keep their local state. Other encodings don't
+    /// read the mint, so they fetch nothing.
+    async fn fetch_missing_mints(
+        &self,
+        client: &SurfnetRemoteClient,
+        remote: &[RpcKeyedAccount],
+        config: &RpcAccountInfoConfig,
+    ) -> SurfpoolResult<()> {
+        if config.encoding != Some(UiAccountEncoding::JsonParsed) {
+            return Ok(());
+        }
+        let mints = remote
+            .iter()
+            .filter_map(|remote| {
+                let (_, account) = decode_remote_account(remote).ok()?;
+                SurfnetSvm::token_account_mint(&account)
+            })
+            .unique()
+            .collect::<Vec<_>>();
+        if mints.is_empty() {
+            return Ok(());
+        }
+        self.get_multiple_accounts_with_remote_fallback(
+            client,
+            &mints,
+            config.commitment.unwrap_or_default(),
+        )
+        .await?;
+        Ok(())
     }
 
     /// Fetches all token accounts for an owner, as a read at `at` returns them.
@@ -3139,9 +3165,12 @@ impl SurfnetSvmLocker {
     ) -> SurfpoolResult<RpcResponse<Vec<RpcKeyedAccount>>> {
         let remote = match remote_ctx {
             Some(remote_client) => {
-                remote_client
+                let remote = remote_client
                     .get_token_accounts_by_owner(owner, filter, &raw_account_config(config))
-                    .await?
+                    .await?;
+                self.fetch_missing_mints(remote_client, &remote, config)
+                    .await?;
+                remote
             }
             None => vec![],
         };
@@ -3176,9 +3205,12 @@ impl SurfnetSvmLocker {
 
         let remote = match remote_ctx {
             Some(remote_client) => {
-                remote_client
+                let remote = remote_client
                     .get_token_accounts_by_delegate(delegate, filter, &raw_account_config(config))
-                    .await?
+                    .await?;
+                self.fetch_missing_mints(remote_client, &remote, config)
+                    .await?;
+                remote
             }
             None => vec![],
         };
@@ -3195,6 +3227,22 @@ impl SurfnetSvmLocker {
             Self::merge_remote(svm_reader, local, remote, config)
         })
     }
+}
+
+/// Decodes `remote`, an account the datasource returned as raw bytes, see [`raw_account_config`].
+fn decode_remote_account(remote: &RpcKeyedAccount) -> SurfpoolResult<(Pubkey, Account)> {
+    let pubkey = verify_pubkey(&remote.pubkey)?;
+    let data = remote.account.data.decode().ok_or_else(|| {
+        SurfpoolError::invalid_account_data(pubkey, "undecodable", None::<String>)
+    })?;
+    let account = Account {
+        lamports: remote.account.lamports,
+        data,
+        owner: verify_pubkey(&remote.account.owner)?,
+        executable: remote.account.executable,
+        rent_epoch: remote.account.rent_epoch,
+    };
+    Ok((pubkey, account))
 }
 
 /// `config` asking the datasource for raw bytes, which [`SurfnetSvmLocker::merge_remote`]
@@ -3790,24 +3838,29 @@ impl SurfnetSvmLocker {
         filters: Option<Vec<RpcFilterType>>,
     ) -> SurfpoolResult<RpcResponse<Vec<RpcKeyedAccount>>> {
         let remote = match remote_ctx {
-            Some(client) => client
-                .get_program_accounts(
-                    program_id,
-                    raw_account_config(&account_config),
-                    filters.clone(),
-                )
-                .await?
-                .handle_method_not_supported(|| {
-                    let tx = self.simnet_events_tx();
-                    tx.warn("The `getProgramAccounts` method was sent to the remote RPC, but this method isn't supported by your RPC provider. If you need this method, please use a different RPC provider.");
-                    vec![]
-                })
-                .into_iter()
-                .map(|(pubkey, account)| RpcKeyedAccount {
-                    pubkey: pubkey.to_string(),
-                    account,
-                })
-                .collect(),
+            Some(client) => {
+                let remote = client
+                    .get_program_accounts(
+                        program_id,
+                        raw_account_config(&account_config),
+                        filters.clone(),
+                    )
+                    .await?
+                    .handle_method_not_supported(|| {
+                        let tx = self.simnet_events_tx();
+                        tx.warn("The `getProgramAccounts` method was sent to the remote RPC, but this method isn't supported by your RPC provider. If you need this method, please use a different RPC provider.");
+                        vec![]
+                    })
+                    .into_iter()
+                    .map(|(pubkey, account)| RpcKeyedAccount {
+                        pubkey: pubkey.to_string(),
+                        account,
+                    })
+                    .collect::<Vec<_>>();
+                self.fetch_missing_mints(client, &remote, &account_config)
+                    .await?;
+                remote
+            }
             None => vec![],
         };
         self.with_svm_reader(|svm_reader| {

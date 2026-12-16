@@ -1915,4 +1915,95 @@ mod tests {
             vec![Ok(confirmed); 3]
         );
     }
+
+    /// On a fresh fork, a `jsonParsed` scan still parses the token accounts only the datasource
+    /// holds. The datasource returns their raw bytes, so the surfnet fetches each one's mint to
+    /// read its decimals instead of falling back to base64.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_remote_token_account_is_parsed_with_its_fetched_mint() {
+        use base64::{Engine, prelude::BASE64_STANDARD};
+        use serde_json::json;
+        use solana_account_decoder::{UiAccountData, UiAccountEncoding};
+        use spl_token_interface::state::{AccountState, Mint};
+
+        use crate::{surfnet::remote::SurfnetRemoteClient, tests::helpers::rpc_by_method};
+
+        let (owner, mint, token_account) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let mut token_data = vec![0; TokenAccount::LEN];
+        TokenAccount {
+            mint,
+            owner,
+            amount: 1_500_000,
+            state: AccountState::Initialized,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut token_data);
+        let mut mint_data = vec![0; Mint::LEN];
+        Mint {
+            supply: 1_500_000,
+            decimals: 6,
+            is_initialized: true,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut mint_data);
+        let raw = |data: &[u8]| {
+            json!({
+                "data": [BASE64_STANDARD.encode(data), "base64"],
+                "executable": false,
+                "lamports": 2_039_280,
+                "owner": spl_token_interface::ID.to_string(),
+                "rentEpoch": 0,
+                "space": data.len(),
+            })
+        };
+        let datasource = rpc_by_method(vec![
+            (
+                "getTokenAccountsByOwner",
+                json!({
+                    "context": { "slot": 1 },
+                    "value": [{ "pubkey": token_account.to_string(), "account": raw(&token_data) }],
+                }),
+            ),
+            (
+                "getMultipleAccounts",
+                json!({ "context": { "slot": 1 }, "value": [raw(&mint_data)] }),
+            ),
+        ])
+        .await;
+        let mut setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(datasource));
+
+        let response = setup
+            .rpc
+            .get_token_accounts_by_owner(
+                Some(setup.context.clone()),
+                owner.to_string(),
+                RpcTokenAccountsFilter::ProgramId(spl_token_interface::ID.to_string()),
+                Some(RpcAccountInfoConfig {
+                    encoding: Some(UiAccountEncoding::JsonParsed),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+
+        let [keyed] = &response.value[..] else {
+            panic!(
+                "expected the remote token account, got {:?}",
+                response.value
+            );
+        };
+        assert_eq!(keyed.pubkey, token_account.to_string());
+        let UiAccountData::Json(parsed) = &keyed.account.data else {
+            panic!("expected jsonParsed data, got {:?}", keyed.account.data);
+        };
+        assert_eq!(
+            parsed.parsed["info"]["tokenAmount"]["uiAmountString"],
+            "1.5"
+        );
+    }
 }
