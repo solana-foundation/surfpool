@@ -1,7 +1,7 @@
 protocol: SPL Token
 version: v1
 account_type: TokenAccount
-idl_file_path: idl.json
+raw_layout: true
 
 tags:
   - token
@@ -16,7 +16,12 @@ templates:
       Use this to simulate price changes in AMM pools by modifying vault balances.
       For AMM v4 price simulation: price = pc_vault_balance / coin_vault_balance
     idl_account_name: TokenAccount
-    properties: ["amount"]
+    properties:
+      - path: amount
+        offset: 64
+        encoding: u64
+        label: Amount
+        description: Balance in the token's smallest unit
     llm_context: |
       Use this template to override token vault balances for price simulation.
 
@@ -37,6 +42,11 @@ templates:
     name: Override Token Mint Supply
     description: Override the total supply of an SPL token mint
     idl_account_name: Mint
-    properties: ["supply"]
+    properties:
+      - path: supply
+        offset: 36
+        encoding: u64
+        label: Supply
+        description: Total supply in the token's smallest unit
     address:
       type: pubkey
