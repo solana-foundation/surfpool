@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.11.0](https://github.com/solana-foundation/surfpool/compare/v1.10.0...v1.11.0) (2026-12-16)
+
+
+### Features
+
+* **rpc:** serve RPC only at a secret path ([#934](https://github.com/solana-foundation/surfpool/issues/934)) ([35e0cc1](https://github.com/solana-foundation/surfpool/commit/35e0cc1337ebd1a36da245a9b0bf93401ec5bd7f))
+* **scenarios:** add PancakeSwap CLMM support - state templates by pool address ([#995](https://github.com/solana-foundation/surfpool/issues/995)) ([48b0049](https://github.com/solana-foundation/surfpool/commit/48b0049650de89c086e9e28eeccf791533b88e6d))
+* **scenarios:** add the Pyth Core Compatible receiver price feed template ([#996](https://github.com/solana-foundation/surfpool/issues/996)) ([ed9c23f](https://github.com/solana-foundation/surfpool/commit/ed9c23f5f6636b8260c85a9be965b292667e088d))
+* **scenarios:** let a scenario react with Lua scripts ([#1022](https://github.com/solana-foundation/surfpool/issues/1022)) ([91a616f](https://github.com/solana-foundation/surfpool/commit/91a616f51195b14f8ab1daf8f791a26332abf721))
+* **sdk:** reach a surfnet's SVM directly, past RPC ([#1023](https://github.com/solana-foundation/surfpool/issues/1023)) ([333e7d2](https://github.com/solana-foundation/surfpool/commit/333e7d29fc2df7dd71b5c101bc5bb080cfc7ae91))
+
+
+### Bug Fixes
+
+* **core:** align recent prioritization fees with Agave ([#1017](https://github.com/solana-foundation/surfpool/issues/1017)) ([9266b8f](https://github.com/solana-foundation/surfpool/commit/9266b8f650ebd67903694babd78f04e3241f52ad))
+* **rpc:** aggregate recent prioritization fees per slot ([#944](https://github.com/solana-foundation/surfpool/issues/944)) ([0e9da6f](https://github.com/solana-foundation/surfpool/commit/0e9da6fde1d02a93727e947c5f7ec3c7a6ea62c0))
+* **scenarios:** bundle the published Chainlink IDL and write the round by offset ([#1004](https://github.com/solana-foundation/surfpool/issues/1004)) ([39bc588](https://github.com/solana-foundation/surfpool/commit/39bc588327e33e31cc7c1a630997c4a657a2634e))
+* **scenarios:** bundle the published Jupiter v6 IDL ([#1005](https://github.com/solana-foundation/surfpool/issues/1005)) ([4dab9d3](https://github.com/solana-foundation/surfpool/commit/4dab9d325ee6bb4404fbf69c1f0043087b4cfde3))
+* **scenarios:** write SPL Token fields by offset ([#1003](https://github.com/solana-foundation/surfpool/issues/1003)) ([4bdf789](https://github.com/solana-foundation/surfpool/commit/4bdf7897e3c3ff10e070dee802b906dc903f66af))
+
+
+### Performance Improvements
+
+* **cli:** reduce Surfpool startup time to the first TUI frame ([#936](https://github.com/solana-foundation/surfpool/issues/936)) ([fad3275](https://github.com/solana-foundation/surfpool/commit/fad3275c4d8fb5543a2e8147180aee58def6b734))
+* **core:** drop a surfnet's snapshot once its accounts are loaded ([#1027](https://github.com/solana-foundation/surfpool/issues/1027)) ([f33355d](https://github.com/solana-foundation/surfpool/commit/f33355d3259101a65b56c9d9af2c824555a747a2))
+
 ## [1.10.0](https://github.com/solana-foundation/surfpool/compare/v1.9.0...v1.10.0) (2026-12-09)
 
 

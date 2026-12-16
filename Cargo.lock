@@ -11986,7 +11986,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "surfpool-bench"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -12012,7 +12012,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-cli"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "actix-cors",
  "actix-web",
@@ -12078,7 +12078,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-core"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "agave-feature-set",
  "agave-geyser-plugin-interface",
@@ -12199,7 +12199,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-db"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "diesel",
  "diesel-dynamic-schema",
@@ -12212,7 +12212,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-mcp"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "bs58",
  "crossbeam-channel",
@@ -12235,7 +12235,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-sdk"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -12273,7 +12273,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-sdk-node"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "hiro-system-kit",
  "log 0.4.33",
@@ -12316,7 +12316,7 @@ dependencies = [
 
 [[package]]
 name = "surfpool-types"
-version = "1.10.0"
+version = "1.11.0"
 dependencies = [
  "agave-feature-set",
  "anchor-lang-idl",
