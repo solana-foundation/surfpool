@@ -698,8 +698,8 @@ pub struct SurfnetSvm {
     ///
     /// Closing a block drops the entries at or below the new finalized slot, since no read asks
     /// for an older one. A cheatcode write drops the account's whole history, so every
-    /// commitment sees it at once. Fetching an account from the datasource is not a write and
-    /// saves nothing. The history lives in the storage backend, so it survives a restart.
+    /// commitment sees it at once, and so does a genesis airdrop. Fetching an account from the
+    /// datasource is not a write and saves nothing. The history lives in the storage backend, so it survives a restart.
     account_versions: Box<dyn Storage<String, Vec<(Slot, Option<Account>)>>>,
     pub streamed_accounts: Box<dyn Storage<String, bool>>,
     pub recent_blockhashes: VecDeque<(SyntheticBlockhash, i64)>,
@@ -1774,7 +1774,9 @@ impl SurfnetSvm {
         Ok(res)
     }
 
-    /// Airdrops a specified amount of lamports to a list of public keys.
+    /// Airdrops a specified amount of lamports to a list of public keys, as part of the
+    /// surfnet's genesis state: every commitment sees the funded accounts at once, without
+    /// waiting for the airdrop's slot to be confirmed or finalized.
     ///
     /// Defers the zero-amount and below-rent-exemption checks to
     /// [`Self::airdrop`]; on either of those variants the whole batch is
@@ -1792,6 +1794,17 @@ impl SurfnetSvm {
                         "Genesis airdrop successful {}: {}",
                         recipient, lamports
                     ));
+                    // These run before the surfnet is ready, so no client could have read the
+                    // accounts as they were before. Keeping their saved versions would hide the
+                    // funds from confirmed and finalized reads until a block closes, which in
+                    // transaction block production only happens once a transaction arrives.
+                    for written in [self.inner.airdrop_pubkey(), *recipient] {
+                        if let Err(e) = self.account_versions.take(&written.to_string()) {
+                            self.simnet_events_tx.error(format!(
+                                "Genesis airdrop to {recipient} is hidden from confirmed and finalized reads until its slot is finalized: {e}"
+                            ));
+                        }
+                    }
                 }
                 Err(AirdropError::ZeroAmount) => {
                     let _ = self.simnet_events_tx.info("Skipping 0 lamport airdrop");
