@@ -2540,6 +2540,14 @@ impl SurfnetSvm {
             .map_err(Into::into)
     }
 
+    /// Returns whether this surfnet holds `pubkey` as of `slot`: it holds the account live, or
+    /// a local write since `slot` saved the state it had then, even a state where it didn't
+    /// exist. An account it doesn't hold is one it never stored, which only the datasource can
+    /// answer for.
+    pub fn holds_account_at(&self, pubkey: &Pubkey, slot: Slot) -> SurfpoolResult<bool> {
+        Ok(self.saved_version(pubkey, slot)?.is_some() || self.get_account(pubkey)?.is_some())
+    }
+
     /// Returns the state of `pubkey` as of `slot` when a local write has changed it since, or
     /// `None` when the live account is still that state, as it always is for a read at the tip.
     ///

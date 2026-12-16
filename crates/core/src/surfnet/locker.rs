@@ -3094,9 +3094,13 @@ impl SurfnetSvmLocker {
 
 /// Token account related functions
 impl SurfnetSvmLocker {
-    /// The datasource's raw accounts encoded here, at the slot of `local`, so their token
-    /// amounts use this surfnet's mint and Clock like the local ones; then `local` wins over
-    /// any account both hold.
+    /// Adds to `local`, a scan this surfnet answered at its slot, the datasource's accounts
+    /// that the surfnet doesn't hold at that slot, encoded here so their token amounts use this
+    /// surfnet's mint and Clock like the local ones.
+    ///
+    /// The datasource's copy of an account the surfnet holds is stale: the surfnet's own state
+    /// at the slot already decided whether `local` lists it, so that copy is dropped even when
+    /// `local` left the account out.
     fn merge_remote(
         svm: &SurfnetSvm,
         mut local: RpcResponse<Vec<RpcKeyedAccount>>,
@@ -3104,17 +3108,16 @@ impl SurfnetSvmLocker {
         config: &RpcAccountInfoConfig,
     ) -> SurfpoolResult<RpcResponse<Vec<RpcKeyedAccount>>> {
         let slot = local.context.slot;
-        let local_pubkeys: HashSet<String> = local.value.iter().map(|a| a.pubkey.clone()).collect();
-        let remote = remote
-            .iter()
-            .filter(|remote| !local_pubkeys.contains(&remote.pubkey))
-            .map(|remote| {
-                let (pubkey, account) = decode_remote_account(remote)?;
-                let mint = SurfnetSvm::token_account_mint(&account);
-                Ok(svm.account_to_rpc_keyed_account(&pubkey, &account, config, mint, slot))
-            })
-            .collect::<SurfpoolResult<Vec<_>>>()?;
-        local.value.extend(remote);
+        for remote in &remote {
+            if svm.holds_account_at(&verify_pubkey(&remote.pubkey)?, slot)? {
+                continue;
+            }
+            let (pubkey, account) = decode_remote_account(remote)?;
+            let mint = SurfnetSvm::token_account_mint(&account);
+            local
+                .value
+                .push(svm.account_to_rpc_keyed_account(&pubkey, &account, config, mint, slot));
+        }
         Ok(local)
     }
 

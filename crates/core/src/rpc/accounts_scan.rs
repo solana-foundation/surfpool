@@ -2006,4 +2006,98 @@ mod tests {
             "1.5"
         );
     }
+
+    /// The datasource's copy of a token account doesn't stand in for the surfnet's own history.
+    /// The datasource still lists the account under its original owner, the surfnet gave it to
+    /// another owner by the confirmed slot, and a later write gave it back: a confirmed scan by
+    /// the original owner leaves it out, as it belonged to the other owner at that slot.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_remote_copy_does_not_list_an_account_the_surfnet_excluded_at_its_slot() {
+        use base64::{Engine, prelude::BASE64_STANDARD};
+        use serde_json::json;
+        use spl_token_interface::state::AccountState;
+
+        use crate::{surfnet::remote::SurfnetRemoteClient, tests::helpers::rpc_by_method};
+
+        let (original_owner, other_owner, mint, token_account) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let owned_by = |owner: Pubkey| {
+            let mut data = vec![0; TokenAccount::LEN];
+            TokenAccount {
+                mint,
+                owner,
+                amount: 1,
+                state: AccountState::Initialized,
+                ..Default::default()
+            }
+            .pack_into_slice(&mut data);
+            Account {
+                lamports: 2_039_280,
+                data,
+                owner: spl_token_interface::ID,
+                executable: false,
+                rent_epoch: 0,
+            }
+        };
+        let original = owned_by(original_owner);
+        let datasource = rpc_by_method(vec![(
+            "getTokenAccountsByOwner",
+            json!({
+                "context": { "slot": 1 },
+                "value": [{
+                    "pubkey": token_account.to_string(),
+                    "account": {
+                        "data": [BASE64_STANDARD.encode(&original.data), "base64"],
+                        "executable": false,
+                        "lamports": original.lamports,
+                        "owner": spl_token_interface::ID.to_string(),
+                        "rentEpoch": 0,
+                        "space": original.data.len(),
+                    },
+                }],
+            }),
+        )])
+        .await;
+        let mut setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(datasource));
+        let locker = &setup.context.svm_locker;
+        locker
+            .with_svm_writer(|svm| svm.set_account(&token_account, owned_by(other_owner)))
+            .unwrap();
+        locker.confirm_current_block(&None).await.unwrap();
+        locker
+            .with_svm_writer(|svm| {
+                let slot = svm.get_latest_absolute_slot();
+                svm.set_scenario_override_account(&token_account, original, slot)
+            })
+            .unwrap();
+
+        let scan = |commitment| {
+            setup.rpc.get_token_accounts_by_owner(
+                Some(setup.context.clone()),
+                original_owner.to_string(),
+                RpcTokenAccountsFilter::ProgramId(spl_token_interface::ID.to_string()),
+                Some(RpcAccountInfoConfig {
+                    commitment: Some(commitment),
+                    ..Default::default()
+                }),
+            )
+        };
+        let listed = |response: solana_client::rpc_response::Response<Vec<_>>| {
+            response
+                .value
+                .into_iter()
+                .map(|keyed: solana_client::rpc_response::RpcKeyedAccount| keyed.pubkey)
+                .collect::<Vec<_>>()
+        };
+
+        let confirmed = scan(CommitmentConfig::confirmed()).await.unwrap();
+        assert_eq!(listed(confirmed), Vec::<String>::new());
+        let processed = scan(CommitmentConfig::processed()).await.unwrap();
+        assert_eq!(listed(processed), vec![token_account.to_string()]);
+    }
 }
