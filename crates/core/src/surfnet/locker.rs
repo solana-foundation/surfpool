@@ -1012,7 +1012,7 @@ impl SurfnetSvmLocker {
             let mut accounts = svm_reader.get_all_accounts()?;
             svm_reader.rewind_scan(read.slot(), &mut accounts, |account| {
                 Some(account.clone().into())
-            });
+            })?;
             let ordered_accounts = accounts
                 .into_iter()
                 .sorted_by(|a, b| b.1.lamports().cmp(&a.1.lamports()))
@@ -1140,10 +1140,13 @@ impl SurfnetSvmLocker {
             let accounts = fetched
                 .into_iter()
                 .map(|fetched| {
-                    let ((pubkey, account), _) = svm
-                        .account_at(read.slot(), fetched)
-                        .map_account_with_token_data()?;
-                    Some(
+                    let Some(((pubkey, account), _)) = svm
+                        .account_at(read.slot(), fetched)?
+                        .map_account_with_token_data()
+                    else {
+                        return Ok(None);
+                    };
+                    Ok(Some(
                         svm.account_to_rpc_keyed_account(
                             &pubkey,
                             &account,
@@ -1152,9 +1155,9 @@ impl SurfnetSvmLocker {
                             read.slot(),
                         )
                         .account,
-                    )
+                    ))
                 })
-                .collect();
+                .collect::<SurfpoolResult<_>>()?;
             Ok(read.respond(accounts))
         })
     }
@@ -2500,7 +2503,11 @@ impl SurfnetSvmLocker {
         {
             if before.ne(&after) {
                 let slot = svm_writer.get_latest_absolute_slot();
-                svm_writer.save_version(*pubkey, slot, before.as_ref());
+                // The failed transaction still charged its fees, so record it even if an old version
+                // can't be saved; reads at older slots then see the charge early.
+                if let Err(error) = svm_writer.save_version(*pubkey, slot, before.as_ref()) {
+                    let _ = svm_writer.simnet_events_tx.error(error.to_string());
+                }
                 if let Some(after) = &after {
                     let _ = svm_writer.update_account_registries(pubkey, before.as_ref(), after);
                     svm_writer.notify_account_subscribers(pubkey, after);
@@ -2675,7 +2682,7 @@ impl SurfnetSvmLocker {
                 if before.ne(&after) {
                     mutated_account_pubkeys.insert(*pubkey);
                     let slot = svm_writer.get_latest_absolute_slot();
-                    svm_writer.save_version(*pubkey, slot, before.as_ref());
+                    svm_writer.save_version(*pubkey, slot, before.as_ref())?;
                     let after = after.unwrap_or_default();
                     svm_writer.update_account_registries(pubkey, before.as_ref(), &after)?;
                     let write_version = svm_writer.increment_write_version();
@@ -3227,7 +3234,7 @@ impl SurfnetSvmLocker {
                 TokenAccount::unpack(&account.data)
                     .ok()
                     .filter(|token_account| token_account.mint() == *mint)
-            });
+            })?;
 
             // Remote holders' raw amounts, at this surfnet's mint and Clock like the local ones.
             let mint_data = svm_reader.mint_additional_data(mint, read.slot());
@@ -3808,7 +3815,7 @@ impl SurfnetSvmLocker {
             let mut res = svm_reader.get_account_owned_by(program_id)?;
             svm_reader.rewind_scan(read.slot(), &mut res, |account| {
                 (account.owner == *program_id).then(|| account.clone())
-            });
+            })?;
 
             let mut filtered = vec![];
             for (pubkey, account) in &res {

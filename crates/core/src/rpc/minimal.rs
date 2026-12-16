@@ -613,7 +613,7 @@ impl Minimal for SurfpoolMinimalRpc {
             // The read slot and the account come from one guard, as Agave reads both from one bank.
             let (read, account_update) = svm_locker.with_svm_reader(|svm| {
                 let read = svm.read_slot(config.commitment, config.min_context_slot)?;
-                Ok::<_, jsonrpc_core::Error>((read, svm.account_at(read.slot(), account_update)))
+                Ok::<_, jsonrpc_core::Error>((read, svm.account_at(read.slot(), account_update)?))
             })?;
             let balance = match &account_update {
                 GetAccountResult::FoundAccount(_, account, _)

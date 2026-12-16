@@ -690,7 +690,7 @@ pub struct SurfnetSvm {
     /// Each account a local write changed in a slot after the finalized one, as it was before
     /// the first write of each such slot, oldest first: what reads at older slots return.
     /// Fetching an account from the datasource is not a write.
-    account_versions: HashMap<Pubkey, Vec<(Slot, Option<Account>)>>,
+    account_versions: Box<dyn Storage<String, Vec<(Slot, Option<Account>)>>>,
     pub streamed_accounts: Box<dyn Storage<String, bool>>,
     pub recent_blockhashes: VecDeque<(SyntheticBlockhash, i64)>,
     pub scheduled_overrides: Box<dyn Storage<u64, Vec<OverrideInstance>>>,
@@ -1057,8 +1057,7 @@ impl SurfnetSvm {
             // subscribers.
             startup_status_watch_tx: tokio::sync::watch::channel(self.startup_status.clone()).0,
             account_update_slots: self.account_update_slots.clone(),
-            // A sandbox serves no reads; a bundle commit merges the versions it saves.
-            account_versions: HashMap::new(),
+            account_versions: OverlayStorage::wrap(self.account_versions.clone_box()),
             recent_blockhashes: self.recent_blockhashes.clone(),
             offline_accounts: OverlayStorage::wrap(self.offline_accounts.clone_box()),
             genesis_slot: self.genesis_slot,
@@ -1255,6 +1254,10 @@ impl SurfnetSvm {
             self.scheduled_overrides.as_mut(),
         )?;
         commit_overlay_storage(
+            svm.account_versions.as_ref(),
+            self.account_versions.as_mut(),
+        )?;
+        commit_overlay_storage(
             svm.offline_accounts.as_ref(),
             self.offline_accounts.as_mut(),
         )?;
@@ -1274,13 +1277,6 @@ impl SurfnetSvm {
         self.write_version = svm.write_version;
         for (k, v) in svm.account_update_slots.drain() {
             self.account_update_slots.insert(k, v);
-        }
-        // The sandbox ran on top of this state, so its first version of each account in a slot
-        // is the one to keep unless this state saved one in that slot already.
-        for (pubkey, versions) in svm.account_versions.drain() {
-            for (slot, before) in versions {
-                self.save_version(pubkey, slot, before.as_ref());
-            }
         }
         self.perf_samples = svm.perf_samples.clone();
         self.recent_blockhashes = svm.recent_blockhashes.clone();
@@ -1415,6 +1411,8 @@ impl SurfnetSvm {
             storage_backend.open_store("streamed_accounts")?;
         let scheduled_overrides_db: Box<dyn Storage<u64, Vec<OverrideInstance>>> =
             storage_backend.open_store("scheduled_overrides")?;
+        let account_versions_db: Box<dyn Storage<String, Vec<(Slot, Option<Account>)>>> =
+            storage_backend.open_store("account_versions")?;
         let offline_accounts_db: Box<dyn Storage<String, OfflineAccountConfig>> =
             storage_backend.open_store("offline_accounts")?;
         let registered_idls_db: Box<dyn Storage<String, Vec<VersionedIdl>>> =
@@ -1520,7 +1518,7 @@ impl SurfnetSvm {
             startup_status: SurfnetStartupStatus::default(),
             startup_status_watch_tx: tokio::sync::watch::channel(SurfnetStartupStatus::default()).0,
             account_update_slots: HashMap::new(),
-            account_versions: HashMap::new(),
+            account_versions: account_versions_db,
             streamed_accounts: streamed_accounts_db,
             recent_blockhashes: VecDeque::new(),
             scheduled_overrides: scheduled_overrides_db,
@@ -1760,7 +1758,7 @@ impl SurfnetSvm {
                 self.set_account_inner(pubkey, account, true)?;
             }
             for (written, before) in versions {
-                self.save_version(written, slot, before.as_ref());
+                self.save_version(written, slot, before.as_ref())?;
             }
         }
         Ok(res)
@@ -1941,8 +1939,7 @@ impl SurfnetSvm {
         let previous = std::mem::replace(&mut self.updated_at, clock.unix_timestamp as u64 * 1_000);
         let previous_clock = self.inner.get_sysvar::<Clock>();
         // The Clock is set before the landing is announced, so Geyser streams the landing's.
-        self.set_clock(&clock);
-        if let Err(e) = self.travel_to(slot) {
+        if let Err(e) = self.set_clock(&clock).and_then(|()| self.travel_to(slot)) {
             self.updated_at = previous;
             self.inner.set_sysvar(&previous_clock);
             return Err(e);
@@ -2475,7 +2472,7 @@ impl SurfnetSvm {
     /// replace instead, see [`Self::save_version`].
     pub fn set_account(&mut self, pubkey: &Pubkey, account: Account) -> SurfpoolResult<()> {
         self.set_account_inner(pubkey, account, true)?;
-        self.account_versions.remove(pubkey);
+        self.account_versions.take(&pubkey.to_string())?;
         Ok(())
     }
 
@@ -2515,44 +2512,65 @@ impl SurfnetSvm {
 
     /// Saves `before`, the version of `pubkey` a local write at `slot` replaces, for the reads at
     /// older slots, unless an earlier write at `slot` saved one already.
-    pub(crate) fn save_version(&mut self, pubkey: Pubkey, slot: Slot, before: Option<&Account>) {
-        let versions = self.account_versions.entry(pubkey).or_default();
-        if versions.last().is_none_or(|(written, _)| *written < slot) {
-            versions.push((slot, before.cloned()));
-        }
+    pub(crate) fn save_version(
+        &mut self,
+        pubkey: Pubkey,
+        slot: Slot,
+        before: Option<&Account>,
+    ) -> SurfpoolResult<()> {
+        self.account_versions
+            .modify(pubkey.to_string(), &mut |versions| {
+                let versions = versions.get_or_insert_default();
+                let first_in_slot = versions.last().is_none_or(|(written, _)| *written < slot);
+                if first_in_slot {
+                    versions.push((slot, before.cloned()));
+                }
+                first_in_slot
+            })
+            .map_err(Into::into)
     }
 
     /// The version of `pubkey` a read at `slot` returns instead of the live one: the one saved
     /// before the first local write after `slot`, if any. `None` at the tip.
-    fn saved_version(&self, pubkey: &Pubkey, slot: Slot) -> Option<Option<&Account>> {
+    fn saved_version(
+        &self,
+        pubkey: &Pubkey,
+        slot: Slot,
+    ) -> SurfpoolResult<Option<Option<Account>>> {
         if slot >= self.get_latest_absolute_slot() {
-            return None;
+            return Ok(None);
         }
-        self.account_versions
-            .get(pubkey)?
-            .iter()
+        let Some(versions) = self.account_versions.get(&pubkey.to_string())? else {
+            return Ok(None);
+        };
+        Ok(versions
+            .into_iter()
             .find(|(written, _)| *written > slot)
-            .map(|(_, before)| before.as_ref())
+            .map(|(_, before)| before))
     }
 
     /// The account `fetched` names, as a read at `slot` returns it. `fetched` was read under an
     /// earlier guard and may predate a write since, so the local state wins; it only stands in
     /// for an account the surfnet doesn't store.
-    pub fn account_at(&self, slot: Slot, fetched: GetAccountResult) -> GetAccountResult {
+    pub fn account_at(
+        &self,
+        slot: Slot,
+        fetched: GetAccountResult,
+    ) -> SurfpoolResult<GetAccountResult> {
         let pubkey = match &fetched {
             GetAccountResult::None(pubkey) | GetAccountResult::FoundAccount(pubkey, ..) => *pubkey,
             GetAccountResult::FoundCoupledAccount((pubkey, _), ..) => *pubkey,
         };
-        match self.saved_version(&pubkey, slot) {
+        Ok(match self.saved_version(&pubkey, slot)? {
             None => match self.get_account(&pubkey) {
                 Ok(Some(live)) => GetAccountResult::FoundAccount(pubkey, live, AccountSource::Svm),
                 _ => fetched,
             },
             Some(None) => GetAccountResult::None(pubkey),
             Some(Some(account)) => {
-                GetAccountResult::FoundAccount(pubkey, account.clone(), AccountSource::Svm)
+                GetAccountResult::FoundAccount(pubkey, account, AccountSource::Svm)
             }
-        }
+        })
     }
 
     /// Rewinds a scan of live `items` to `slot`: each account a local write changed after `slot`
@@ -2562,39 +2580,41 @@ impl SurfnetSvm {
         slot: Slot,
         items: &mut Vec<(Pubkey, T)>,
         at_slot: impl Fn(&Account) -> Option<T>,
-    ) {
+    ) -> SurfpoolResult<()> {
         if slot >= self.get_latest_absolute_slot() {
-            return;
+            return Ok(());
         }
-        let rewritten: HashMap<Pubkey, Option<&Account>> = self
+        let rewritten: HashMap<Pubkey, Option<Account>> = self
             .account_versions
-            .iter()
+            .into_iter()?
             .filter_map(|(pubkey, versions)| {
-                let (_, before) = versions.iter().find(|(written, _)| *written > slot)?;
-                Some((*pubkey, before.as_ref()))
+                let (_, before) = versions.into_iter().find(|(written, _)| *written > slot)?;
+                Some((Pubkey::from_str(&pubkey).ok()?, before))
             })
             .collect();
         if rewritten.is_empty() {
-            return;
+            return Ok(());
         }
         items.retain(|(pubkey, _)| !rewritten.contains_key(pubkey));
         items.extend(
             rewritten
                 .into_iter()
-                .filter_map(|(pubkey, account)| Some((pubkey, at_slot(account?)?))),
+                .filter_map(|(pubkey, account)| Some((pubkey, at_slot(&account?)?))),
         );
+        Ok(())
     }
 
     /// The Clock of the block at `slot`.
-    pub fn clock_at(&self, slot: Slot) -> Clock {
-        self.saved_version(&solana_sdk_ids::sysvar::clock::ID, slot)
+    pub fn clock_at(&self, slot: Slot) -> SurfpoolResult<Clock> {
+        Ok(self
+            .saved_version(&solana_sdk_ids::sysvar::clock::ID, slot)?
             .flatten()
             .and_then(|clock| clock.deserialize_data().ok())
-            .unwrap_or_else(|| self.inner.get_sysvar())
+            .unwrap_or_else(|| self.inner.get_sysvar()))
     }
 
     /// Moves the Clock to `clock`, keeping the one it replaces for the reads at older slots.
-    fn set_clock(&mut self, clock: &Clock) {
+    fn set_clock(&mut self, clock: &Clock) -> SurfpoolResult<()> {
         let before = self
             .inner
             .get_account_no_db(&solana_sdk_ids::sysvar::clock::ID);
@@ -2602,8 +2622,9 @@ impl SurfnetSvm {
             solana_sdk_ids::sysvar::clock::ID,
             self.get_latest_absolute_slot(),
             before.as_ref(),
-        );
+        )?;
         self.inner.set_sysvar(clock);
+        Ok(())
     }
 
     /// Applies an account mutation forged by a scenario and publishes it to subscribers.
@@ -2622,7 +2643,7 @@ impl SurfnetSvm {
         // version it replaces. It writes the live state, so at the tip whatever slot it targets.
         let before = self.get_account(pubkey)?;
         self.set_account_inner(pubkey, account.clone(), true)?;
-        self.save_version(*pubkey, self.get_latest_absolute_slot(), before.as_ref());
+        self.save_version(*pubkey, self.get_latest_absolute_slot(), before.as_ref())?;
         self.account_update_slots.insert(*pubkey, slot);
 
         let write_version = self.increment_write_version();
@@ -2859,7 +2880,7 @@ impl SurfnetSvm {
         self.scheduled_overrides.clear()?;
         self.keep_alive_bindings.clear();
         self.scenario_scripts.clear();
-        self.account_versions.clear();
+        self.account_versions.clear()?;
 
         let current_time = chrono::Utc::now().timestamp_millis() as u64;
         self.updated_at = current_time;
@@ -2926,7 +2947,7 @@ impl SurfnetSvm {
 
         self.inner.delete_account(pubkey)?;
         // Like a cheatcode write: no read may bring the purged account back.
-        self.account_versions.remove(pubkey);
+        self.account_versions.take(&pubkey.to_string())?;
 
         Ok(())
     }
@@ -3510,10 +3531,20 @@ impl SurfnetSvm {
 
         // No read answers for a slot before the finalized one.
         let root = self.slot_for_commitment(&CommitmentConfig::finalized());
-        self.account_versions.retain(|_, versions| {
-            versions.retain(|(written, _)| *written > root);
-            !versions.is_empty()
-        });
+        for key in self.account_versions.keys()? {
+            self.account_versions.modify(key, &mut |versions| {
+                let Some(list) = versions.as_mut() else {
+                    return false;
+                };
+                let len = list.len();
+                list.retain(|(written, _)| *written > root);
+                if list.is_empty() {
+                    *versions = None;
+                    return true;
+                }
+                list.len() != len
+            })?;
+        }
 
         // Agave writes SlotHistory and RecentBlockhashes as it freezes a block. Yellowstone
         // publishes a block only once it has seen them, along with the slot's Clock and SlotHashes.
@@ -3614,7 +3645,7 @@ impl SurfnetSvm {
         );
 
         let _ = self.simnet_events_tx.system_clock_updated(clock.clone());
-        self.set_clock(&clock);
+        self.set_clock(&clock)?;
 
         self.finalize_transactions()?;
 
@@ -4723,8 +4754,9 @@ impl SurfnetSvm {
         mint: &Pubkey,
         slot: Slot,
     ) -> Option<SplTokenAdditionalDataV2> {
-        let now = self.clock_at(slot).unix_timestamp;
-        if let Some(saved) = self.saved_version(mint, slot) {
+        // Like the cached lookup below, a storage error reads as no mint data.
+        let now = self.clock_at(slot).ok()?.unix_timestamp;
+        if let Some(saved) = self.saved_version(mint, slot).ok()? {
             return spl_token_additional_data(&saved?.data, now);
         }
         let cached: AccountAdditionalDataV3 = self
@@ -4799,7 +4831,7 @@ impl SurfnetSvm {
             }
             let token_account = TokenAccount::unpack(&account.data).ok()?;
             belongs(&token_account).then(|| (token_account, account.clone()))
-        });
+        })?;
         let keyed_accounts = accounts
             .iter()
             .filter(|(_, (token_account, account))| match filter {
@@ -7396,6 +7428,48 @@ mod tests {
         assert_eq!(
             svm.chain_tip.hash,
             SyntheticBlockhash::new(height).to_string()
+        );
+    }
+
+    /// A restart keeps the account versions that confirmed and finalized reads still need: an
+    /// account airdropped in the slot open at shutdown still reads as absent at the last block.
+    #[test_case(TestType::sqlite(); "with on-disk sqlite db")]
+    #[cfg_attr(feature = "postgres", test_case(TestType::postgres(); "with postgres db"))]
+    fn test_new_with_db_restores_account_versions(test_type: TestType) {
+        let (database_url, surfnet_id) = match &test_type {
+            TestType::OnDiskSqlite(db_path) => (db_path.as_str(), "account-versions".to_string()),
+            #[cfg(feature = "postgres")]
+            TestType::Postgres { url, surfnet_id } => (url.as_str(), surfnet_id.clone()),
+            _ => unreachable!("test case must provide persistent database storage"),
+        };
+        let config = SurfnetSvmConfig {
+            surfnet_id,
+            ..SurfnetSvmConfig::default()
+        };
+        let pubkey = Pubkey::new_unique();
+        let last_block = {
+            let (mut svm, _events_rx, _geyser_rx) =
+                SurfnetSvm::new_with_db(Some(database_url), config.clone()).unwrap();
+            svm.confirm_current_block().unwrap();
+            svm.airdrop(&pubkey, 1_000_000_000).unwrap().unwrap();
+            svm.shutdown();
+            svm.slot_for_commitment(&CommitmentConfig::confirmed())
+        };
+
+        let (svm, _events_rx, _geyser_rx) =
+            SurfnetSvm::new_with_db(Some(database_url), config).unwrap();
+        assert_eq!(
+            svm.slot_for_commitment(&CommitmentConfig::confirmed()),
+            last_block
+        );
+        assert!(matches!(
+            svm.account_at(last_block, GetAccountResult::None(pubkey))
+                .unwrap(),
+            GetAccountResult::None(_)
+        ));
+        assert_eq!(
+            svm.get_account(&pubkey).unwrap().unwrap().lamports,
+            1_000_000_000
         );
     }
 

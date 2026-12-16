@@ -517,7 +517,7 @@ impl AccountsData for SurfpoolAccountsDataRpc {
                 let read = svm_locker.with_svm_reader(|svm| {
                     let read = svm.read_slot(commitment, None)?;
                     let token_account = svm
-                        .account_at(read.slot(), token_account_result.clone())
+                        .account_at(read.slot(), token_account_result.clone())?
                         .map_account()?;
                     if !is_supported_token_program(&token_account.owner) {
                         return Err(SurfpoolError::invalid_account_data(
@@ -534,7 +534,7 @@ impl AccountsData for SurfpoolAccountsDataRpc {
                         return Ok(Err(token_account.mint()));
                     };
                     let mint_account = svm
-                        .account_at(read.slot(), mint_account_result)
+                        .account_at(read.slot(), mint_account_result)?
                         .map_account()?;
                     if !is_supported_token_program(&mint_account.owner) {
                         return Err(SurfpoolError::invalid_account_data(
@@ -546,7 +546,7 @@ impl AccountsData for SurfpoolAccountsDataRpc {
                     }
                     let mint_data = spl_token_additional_data(
                         &mint_account.data,
-                        svm.clock_at(read.slot()).unix_timestamp,
+                        svm.clock_at(read.slot())?.unix_timestamp,
                     )
                     .ok_or_else(SurfpoolError::unpack_mint_account)?;
                     let amount = token_amount_to_ui_amount_v3(token_account.amount(), &mint_data);
@@ -588,7 +588,7 @@ impl AccountsData for SurfpoolAccountsDataRpc {
             svm_locker.with_svm_reader(|svm| {
                 let read = svm.read_slot(commitment, None)?;
                 let mint_account = svm
-                    .account_at(read.slot(), mint_account_result)
+                    .account_at(read.slot(), mint_account_result)?
                     .map_account()?;
                 if !is_supported_token_program(&mint_account.owner) {
                     return Err(SurfpoolError::invalid_account_data(
@@ -607,7 +607,7 @@ impl AccountsData for SurfpoolAccountsDataRpc {
                 .supply;
                 let mint_data = spl_token_additional_data(
                     &mint_account.data,
-                    svm.clock_at(read.slot()).unix_timestamp,
+                    svm.clock_at(read.slot())?.unix_timestamp,
                 )
                 .ok_or_else(SurfpoolError::unpack_mint_account)?;
 
