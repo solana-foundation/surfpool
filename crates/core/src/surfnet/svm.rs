@@ -2540,8 +2540,12 @@ impl SurfnetSvm {
             .map_err(Into::into)
     }
 
-    /// The version of `pubkey` a read at `slot` returns instead of the live one: the one saved
-    /// before the first local write after `slot`, if any. `None` at the tip.
+    /// Returns the state of `pubkey` as of `slot` when a local write has changed it since, or
+    /// `None` when the live account is still that state, as it always is for a read at the tip.
+    ///
+    /// The state as of `slot` is the one saved by the first write after `slot`, since nothing
+    /// changed the account between `slot` and that write. An inner `None` means the account
+    /// didn't exist at `slot`.
     fn saved_version(
         &self,
         pubkey: &Pubkey,
