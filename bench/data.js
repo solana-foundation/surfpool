@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797432051611,
+  "lastUpdate": 1797432526163,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -2039,6 +2039,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2275.673537660933,
             "range": "2216.2..2328.7",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "102983346+92Infinitus92@users.noreply.github.com",
+            "name": "Georgi Petroff",
+            "username": "92Infinitus92"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4dab9d325ee6bb4404fbf69c1f0043087b4cfde3",
+          "message": "fix(scenarios): bundle the published Jupiter v6 IDL (#1005)",
+          "timestamp": "2026-12-16T09:44:09-05:00",
+          "tree_id": "64434bf16e99007046818bfc6d5b8ecd675b1e7d",
+          "url": "https://github.com/solana-foundation/surfpool/commit/4dab9d325ee6bb4404fbf69c1f0043087b4cfde3"
+        },
+        "date": 1797432525045,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 100.1,
+            "range": "100.0..100.4",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 62674.5,
+            "range": "62306.4..62952.1",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2289.8,
+            "range": "2281.0..2306.2",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2240.0950819617688,
+            "range": "2223.1..2254.5",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2365.2,
+            "range": "2307.0..2365.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2307.9769235847352,
+            "range": "2248.4..2314.5",
             "unit": "tx/s"
           }
         ]
