@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797428928000,
+  "lastUpdate": 1797431766637,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -1919,6 +1919,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2303.2104295390645,
             "range": "2277.2..2356.4",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "oscurocalma@gmail.com",
+            "name": "failfmi",
+            "username": "failfmi"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4bdf7897e3c3ff10e070dee802b906dc903f66af",
+          "message": "fix(scenarios): write SPL Token fields by offset (#1003)",
+          "timestamp": "2026-12-16T09:31:28-05:00",
+          "tree_id": "dcd40458b43dda3741fb4f4fc68515d6468e4c0f",
+          "url": "https://github.com/solana-foundation/surfpool/commit/4bdf7897e3c3ff10e070dee802b906dc903f66af"
+        },
+        "date": 1797431764738,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 101.8,
+            "range": "100.0..102.7",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64388.3,
+            "range": "62866.6..64769.1",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2272.3,
+            "range": "2229.2..2342.9",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2223.4012488285025,
+            "range": "2171.6..2294.2",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2327.6,
+            "range": "2313.9..2401.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2277.7465837814893,
+            "range": "2251.6..2350.3",
             "unit": "tx/s"
           }
         ]
