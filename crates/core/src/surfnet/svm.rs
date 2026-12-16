@@ -2587,8 +2587,15 @@ impl SurfnetSvm {
         })
     }
 
-    /// Rewinds a scan of live `items` to `slot`: each account a local write changed after `slot`
-    /// leaves it, and comes back as `map_historical_account` maps the version a read at `slot` returns.
+    /// Turns `items`, the results of a scan over the live accounts, into the results the same
+    /// scan returns at `slot`.
+    ///
+    /// The live scan is wrong for every account a local write changed after `slot`: it may
+    /// list an account that didn't match the scan at `slot`, list it with newer data, or miss
+    /// one that matched then but not now. So each such account is removed from `items`, then
+    /// its state as of `slot` is passed to `map_historical_account`, which returns the scan's
+    /// entry for it, or `None` if it doesn't belong in the scan. Accounts that didn't exist at
+    /// `slot` are left out. Nothing changes for a read at the tip.
     pub fn restore_accounts_at_slot<T>(
         &self,
         slot: Slot,
