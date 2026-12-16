@@ -2588,12 +2588,12 @@ impl SurfnetSvm {
     }
 
     /// Rewinds a scan of live `items` to `slot`: each account a local write changed after `slot`
-    /// leaves it, and comes back as `at_slot` maps the version a read at `slot` returns.
-    pub fn rewind_scan<T>(
+    /// leaves it, and comes back as `map_historical_account` maps the version a read at `slot` returns.
+    pub fn restore_accounts_at_slot<T>(
         &self,
         slot: Slot,
         items: &mut Vec<(Pubkey, T)>,
-        at_slot: impl Fn(&Account) -> Option<T>,
+        map_historical_account: impl Fn(&Account) -> Option<T>,
     ) -> SurfpoolResult<()> {
         if slot >= self.get_latest_absolute_slot() {
             return Ok(());
@@ -2613,7 +2613,7 @@ impl SurfnetSvm {
         items.extend(
             rewritten
                 .into_iter()
-                .filter_map(|(pubkey, account)| Some((pubkey, at_slot(&account?)?))),
+                .filter_map(|(pubkey, account)| Some((pubkey, map_historical_account(&account?)?))),
         );
         Ok(())
     }
@@ -4839,7 +4839,7 @@ impl SurfnetSvm {
                 Some(account.map(|account| (pubkey, (token_account, account))))
             })
             .collect::<SurfpoolResult<Vec<_>>>()?;
-        self.rewind_scan(read.slot(), &mut accounts, |account| {
+        self.restore_accounts_at_slot(read.slot(), &mut accounts, |account| {
             if !is_supported_token_program(&account.owner) {
                 return None;
             }

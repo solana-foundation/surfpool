@@ -1010,7 +1010,7 @@ impl SurfnetSvmLocker {
                 .collect();
 
             let mut accounts = svm_reader.get_all_accounts()?;
-            svm_reader.rewind_scan(read.slot(), &mut accounts, |account| {
+            svm_reader.restore_accounts_at_slot(read.slot(), &mut accounts, |account| {
                 Some(account.clone().into())
             })?;
             let ordered_accounts = accounts
@@ -3227,7 +3227,7 @@ impl SurfnetSvmLocker {
         self.with_svm_reader(|svm_reader| {
             let read = svm_reader.read_slot(at.commitment, at.min_context_slot)?;
             let mut token_accounts = svm_reader.get_token_accounts_by_mint(mint);
-            svm_reader.rewind_scan(read.slot(), &mut token_accounts, |account| {
+            svm_reader.restore_accounts_at_slot(read.slot(), &mut token_accounts, |account| {
                 if !is_supported_token_program(&account.owner) {
                     return None;
                 }
@@ -3813,7 +3813,7 @@ impl SurfnetSvmLocker {
         self.with_svm_reader(|svm_reader| {
             let read = svm_reader.read_slot(at.commitment, at.min_context_slot)?;
             let mut res = svm_reader.get_account_owned_by(program_id)?;
-            svm_reader.rewind_scan(read.slot(), &mut res, |account| {
+            svm_reader.restore_accounts_at_slot(read.slot(), &mut res, |account| {
                 (account.owner == *program_id).then(|| account.clone())
             })?;
 
