@@ -81,17 +81,35 @@ jobs:
       # these steps; only the code under test comes from the PR. The head is
       # pinned to the reviewed SHA, and the PR is merged into its base here
       # the same way the pull_request event's merge ref would be.
+      # github-script runs on the runner's bundled Node, so this works on the
+      # self-hosted machine, which has no gh CLI.
+      - name: Look up fork PR (manual runs)
+        id: pr
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/github-script@v7
+        env:
+          PR: ${{ github.event.inputs.pr }}
+        with:
+          script: |
+            const { data } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: Number(process.env.PR),
+            });
+            core.setOutput('head_sha', data.head.sha);
+            core.setOutput('base_ref', data.base.ref);
+
       - name: Check out reviewed fork PR (manual runs)
         if: github.event_name == 'workflow_dispatch'
         env:
-          GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.inputs.pr }}
           REVIEWED_SHA: ${{ github.event.inputs.head_sha }}
+          head_sha: ${{ steps.pr.outputs.head_sha }}
+          base_ref: ${{ steps.pr.outputs.base_ref }}
         run: |
           if [ -z "$REVIEWED_SHA" ]; then
             echo "::error::head_sha is required when pr is set"; exit 1
           fi
-          read -r head_sha base_ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '"\(.head.sha) \(.base.ref)"')
           if [ "$head_sha" != "$REVIEWED_SHA" ]; then
             echo "::error::PR #$PR head is $head_sha but you reviewed $REVIEWED_SHA; review the new head and dispatch again"
             exit 1
