@@ -687,9 +687,19 @@ pub struct SurfnetSvm {
     /// [`Self::subscribe_startup_status`].
     startup_status_watch_tx: tokio::sync::watch::Sender<SurfnetStartupStatus>,
     pub account_update_slots: HashMap<Pubkey, Slot>,
-    /// Each account a local write changed in a slot after the finalized one, as it was before
-    /// the first write of each such slot, oldest first: what reads at older slots return.
-    /// Fetching an account from the datasource is not a write.
+    /// The history of each account between the `Finalized` and `Processed` slots, so a
+    /// `Confirmed` or `Finalized` read returns the account as it was at the slot it reports
+    /// rather than its live state.
+    ///
+    /// Maps an address to its history entries, oldest first. Each entry holds a slot the
+    /// account was written at and the account's state before the first write in that slot
+    /// (`None` if it didn't exist yet). A read at slot `s` returns the state saved by the first
+    /// entry written after `s`, or the live account if no entry is.
+    ///
+    /// Closing a block drops the entries at or below the new finalized slot, since no read asks
+    /// for an older one. A cheatcode write drops the account's whole history, so every
+    /// commitment sees it at once. Fetching an account from the datasource is not a write and
+    /// saves nothing. The history lives in the storage backend, so it survives a restart.
     account_versions: Box<dyn Storage<String, Vec<(Slot, Option<Account>)>>>,
     pub streamed_accounts: Box<dyn Storage<String, bool>>,
     pub recent_blockhashes: VecDeque<(SyntheticBlockhash, i64)>,
