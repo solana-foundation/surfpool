@@ -73,7 +73,7 @@ use super::{
 };
 use crate::{
     error::{AirdropError, SurfpoolError, SurfpoolResult},
-    helpers::time_travel::calculate_time_travel_clock,
+    helpers::time_travel::{calculate_time_travel_clock, clock_for_slot},
     rpc::{
         full::{
             ComparisonFilter, RpcGetTransactionsForAddressConfig, RpcTransactionForAddressEntry,
@@ -253,6 +253,10 @@ impl SurfnetSvmLocker {
     }
 }
 
+/// The latest time [`SurfnetSvmLocker::set_clock`] accepts, in seconds: the SVM stores its time in
+/// milliseconds, and this many seconds is the most that fits in an `i64` of them.
+pub const UNIX_TIMESTAMP_MAX: UnixTimestamp = i64::MAX / 1_000;
+
 /// Functions for creating and initializing the underlying SurfnetSvm instance
 impl SurfnetSvmLocker {
     /// Constructs a new `SurfnetSvmLocker` wrapping the given `SurfnetSvm` instance.
@@ -266,13 +270,16 @@ impl SurfnetSvmLocker {
             return Ok(());
         };
 
-        let (mut epoch_info, epoch_schedule, some_genesis_hash) = {
-            let epoch_info = remote_client.get_epoch_info().await?;
-            let epoch_schedule = remote_client.get_epoch_schedule().await?;
-            let some_genesis_hash = remote_client.get_genesis_hash().await.ok();
-            (epoch_info, epoch_schedule, some_genesis_hash)
-        };
-        let last_restart_slot = remote_client.get_last_restart_slot().await;
+        // The four reads are independent; issue them together so startup pays one
+        // round trip instead of four. A failed required read returns at once rather
+        // than waiting on the others; the genesis hash and last restart slot are
+        // optional, so their failures are folded into the value.
+        let (mut epoch_info, epoch_schedule, some_genesis_hash, last_restart_slot) = tokio::try_join!(
+            remote_client.get_epoch_info(),
+            remote_client.get_epoch_schedule(),
+            async { Ok(remote_client.get_genesis_hash().await.ok()) },
+            async { Ok(remote_client.get_last_restart_slot().await) },
+        )?;
         epoch_info.transaction_count = None;
 
         self.with_svm_writer(move |svm_writer| {
@@ -4137,6 +4144,37 @@ impl SurfnetSvmLocker {
         Ok(updated_epoch_info)
     }
 
+    /// Move the SVM's slot and time to `slot` and `unix_timestamp` at once,
+    /// with every Clock field derived from the installed epoch schedule
+    /// (the epoch, its start time and the leader-schedule epoch). The slot
+    /// only moves forward: one behind the SVM's is refused, and nothing
+    /// changes. The check and the write hold one write lock, so concurrent
+    /// calls apply in some order, each whole. Returns the Clock installed.
+    pub fn set_clock(&self, slot: Slot, unix_timestamp: UnixTimestamp) -> SurfpoolResult<Clock> {
+        self.with_svm_writer(move |svm| {
+            // The SVM keeps its time in milliseconds since the epoch, as a u64.
+            if !(0..=UNIX_TIMESTAMP_MAX).contains(&unix_timestamp) {
+                return Err(SurfpoolError::internal(format!(
+                    "unix timestamp {unix_timestamp} is outside 0..={UNIX_TIMESTAMP_MAX}"
+                )));
+            }
+            let current = svm.inner.get_sysvar::<Clock>();
+            // Time travel lands on the open slot when asked for one behind it.
+            let floor = current.slot.max(svm.get_latest_absolute_slot());
+            if slot < floor {
+                return Err(SurfpoolError::internal(format!(
+                    "slot {slot} is behind the SVM's slot {floor}"
+                )));
+            }
+            let epoch_schedule = svm.inner.get_sysvar::<EpochSchedule>();
+            let clock = clock_for_slot(slot, unix_timestamp, Some(&current), &epoch_schedule);
+            svm.apply_time_travel(clock.clone())?;
+            let installed = svm.inner.get_sysvar::<Clock>();
+            assert_eq!(installed, clock, "the SVM installed the clock it was given");
+            Ok(installed)
+        })
+    }
+
     /// Retrieves the latest absolute slot from the underlying SVM.
     pub fn get_latest_absolute_slot(&self) -> Slot {
         self.with_svm_reader(|svm_reader| svm_reader.get_latest_absolute_slot())
@@ -4190,6 +4228,7 @@ impl SurfnetSvmLocker {
         let mut svm_writer = self.0.write().await;
         svm_writer.bump_state_revision();
         svm_writer.confirm_current_block()?;
+        svm_writer.run_scenario_scripts();
         svm_writer.materialize_overrides(remote_ctx).await
     }
 

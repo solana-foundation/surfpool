@@ -74,6 +74,14 @@ impl EndpointOverrides {
             .map(validate_public_host)
             .transpose()?;
 
+        // With a secret path, the root URL answers 404. What a person reads
+        // names where the secret goes, never the secret itself; an explicit
+        // public URL (an embedder's proxy, usually) is shown as given.
+        let behind_secret =
+            |url: String, explicit: Option<&str>| match (&config.rpc.secret_path, explicit) {
+                (Some(_), None) => format!("{url}/{SECRET_PATH_PLACEHOLDER}"),
+                _ => url,
+            };
         let rpc_url = resolve_public_url(
             self.public_rpc_url.as_deref(),
             public_host.as_deref(),
@@ -83,7 +91,8 @@ impl EndpointOverrides {
             config.rpc.bind_port,
             "SURFPOOL_PUBLIC_RPC_URL",
             true,
-        )?;
+        )
+        .map(|url| behind_secret(url, self.public_rpc_url.as_deref()))?;
         let ws_url = resolve_public_url(
             self.public_ws_url.as_deref(),
             public_host.as_deref(),
@@ -93,7 +102,8 @@ impl EndpointOverrides {
             config.rpc.ws_port,
             "SURFPOOL_PUBLIC_WS_URL",
             true,
-        )?;
+        )
+        .map(|url| behind_secret(url, self.public_ws_url.as_deref()))?;
         let studio_url = resolve_public_url(
             self.public_studio_url.as_deref(),
             public_host.as_deref(),
@@ -113,6 +123,9 @@ impl EndpointOverrides {
         })
     }
 }
+
+/// Where a displayed RPC or WebSocket URL says the secret path goes.
+pub(super) const SECRET_PATH_PLACEHOLDER: &str = "<SURFPOOL_SECRET_PATH>";
 
 pub(super) fn resolve_endpoints(config: &SurfpoolConfig) -> Result<ResolvedEndpoints, String> {
     EndpointOverrides::from_environment()?.resolve(config)
@@ -551,5 +564,36 @@ mod tests {
         .unwrap();
 
         assert_eq!(resolved.studio_url, "http://[::1]:18488");
+    }
+
+    /// With a secret path, the displayed URLs name where the secret goes,
+    /// never the secret; an explicit public URL is shown as given.
+    #[test]
+    fn a_secret_path_shows_where_it_goes_and_never_what_it_is() {
+        let mut config = SurfpoolConfig::default();
+        config.rpc.secret_path = Some("a-secret".to_string());
+        let resolved = EndpointOverrides::default().resolve(&config).unwrap();
+        assert_eq!(
+            resolved.rpc_url,
+            "http://127.0.0.1:8899/<SURFPOOL_SECRET_PATH>"
+        );
+        assert_eq!(
+            resolved.ws_url,
+            "ws://127.0.0.1:8900/<SURFPOOL_SECRET_PATH>"
+        );
+        assert!(!resolved.rpc_url.contains("a-secret") && !resolved.ws_url.contains("a-secret"));
+
+        let proxied = EndpointOverrides {
+            public_rpc_url: Some("https://rpc.example.com".to_string()),
+            ..Default::default()
+        }
+        .resolve(&config)
+        .unwrap();
+        assert_eq!(proxied.rpc_url, "https://rpc.example.com");
+        assert_eq!(proxied.ws_url, "ws://127.0.0.1:8900/<SURFPOOL_SECRET_PATH>");
+
+        config.rpc.secret_path = None;
+        let open = EndpointOverrides::default().resolve(&config).unwrap();
+        assert_eq!(open.rpc_url, "http://127.0.0.1:8899");
     }
 }

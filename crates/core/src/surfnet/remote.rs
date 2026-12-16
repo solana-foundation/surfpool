@@ -17,6 +17,7 @@ use solana_client::{
         RpcAccountInfoConfig, RpcBlockConfig, RpcLargestAccountsConfig, RpcProgramAccountsConfig,
         RpcSignaturesForAddressConfig, RpcTokenAccountsFilter, RpcTransactionConfig,
     },
+    rpc_custom_error::JSON_RPC_SERVER_ERROR_UNSUPPORTED_TRANSACTION_VERSION,
     rpc_filter::RpcFilterType,
     rpc_request::{RpcError, RpcRequest, TokenAccountsFilter},
     rpc_response::{
@@ -117,6 +118,19 @@ fn is_unknown_mint_error(error: &ClientError) -> bool {
         ClientErrorKind::RpcError(RpcError::RpcResponseError { code: -32602, message, .. })
             if message.contains("could not find mint")
     )
+}
+
+/// The version in the datasource's `-32015` answer. Only this number is forwarded: the provider's
+/// message can reflect its credentials.
+fn unsupported_transaction_version(error: &ClientError) -> Option<u8> {
+    match error.kind() {
+        ClientErrorKind::RpcError(RpcError::RpcResponseError {
+            code: JSON_RPC_SERVER_ERROR_UNSUPPORTED_TRANSACTION_VERSION,
+            message,
+            ..
+        }) => message.split_once('(')?.1.split_once(')')?.0.parse().ok(),
+        _ => None,
+    }
 }
 
 /// [`is_unknown_mint_error`] for a token-accounts request: only a `Mint` filter can be answered
@@ -603,11 +617,12 @@ impl SurfnetRemoteClient {
                 json!([signature.to_string(), config]),
             )
             .await
-            .map_err(|error| {
-                SurfpoolError::get_transaction(
+            .map_err(|error| match unsupported_transaction_version(&error) {
+                Some(version) => SurfpoolError::unsupported_transaction_version(version),
+                None => SurfpoolError::get_transaction(
                     signature,
                     sanitized_client_error(&error, &self.client.url()),
-                )
+                ),
             })?;
 
         Ok(match transaction {
@@ -888,6 +903,94 @@ mod tests {
 
         fn url(&self) -> String {
             "http://returns-error.example".to_string()
+        }
+    }
+
+    struct ReturnsRpcError {
+        code: i64,
+        message: String,
+    }
+
+    #[async_trait]
+    impl RpcSender for ReturnsRpcError {
+        async fn send(
+            &self,
+            _request: RpcRequest,
+            _params: serde_json::Value,
+        ) -> ClientResult<serde_json::Value> {
+            Err(ClientErrorKind::RpcError(RpcError::RpcResponseError {
+                code: self.code,
+                message: self.message.clone(),
+                data: RpcResponseErrorData::Empty,
+            })
+            .into())
+        }
+
+        fn get_transport_stats(&self) -> RpcTransportStats {
+            RpcTransportStats::default()
+        }
+
+        fn url(&self) -> String {
+            "http://returns-rpc-error.example".to_string()
+        }
+    }
+
+    async fn locker_transaction_error(code: i64, message: String) -> jsonrpc_core::Error {
+        let client = SurfnetRemoteClient {
+            client: RpcClient::new_sender(
+                ReturnsRpcError { code, message },
+                RpcClientConfig::default(),
+            )
+            .into(),
+        };
+        let (svm, _, _) = SurfnetSvm::default();
+        let locker = SurfnetSvmLocker::new(svm);
+
+        match locker
+            .get_transaction(
+                &Some(client),
+                &Signature::new_unique(),
+                RpcTransactionConfig::default(),
+            )
+            .await
+        {
+            Ok(_) => panic!("a datasource RPC error should reach the caller"),
+            Err(error) => error.into(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unsupported_transaction_version_from_the_datasource_is_rebuilt() {
+        let upstream = jsonrpc_core::Error::from(RpcCustomError::UnsupportedTransactionVersion(1));
+
+        for message in [
+            upstream.message.clone(),
+            format!("{} api-key=SUPERSECRET", upstream.message),
+        ] {
+            let error = locker_transaction_error(upstream.code.code(), message).await;
+
+            assert_eq!(error, upstream);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn any_other_datasource_rpc_error_stays_sanitized() {
+        for (code, message) in [
+            (-32015, "api-key=SUPERSECRET"),
+            (-32015, "Transaction version (256) api-key=SUPERSECRET"),
+            (-32005, "api-key=SUPERSECRET"),
+            (-32000, "api-key=SUPERSECRET"),
+            (-32100, "api-key=SUPERSECRET"),
+        ] {
+            let error = locker_transaction_error(code, message.to_string()).await;
+            let data = error.data.as_ref().expect("sanitized data").to_string();
+
+            assert_eq!(error.code, jsonrpc_core::ErrorCode::InternalError);
+            assert!(data.contains(&format!(
+                "datasource RPC response error {code} from http://returns-rpc-error.example"
+            )));
+            assert!(!error.message.contains("SUPERSECRET"));
+            assert!(!data.contains("SUPERSECRET"));
         }
     }
 
