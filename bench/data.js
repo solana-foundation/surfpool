@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797369646531,
+  "lastUpdate": 1797428928000,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -1859,6 +1859,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2280.904047354668,
             "range": "2270.5..2335.2",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "102983346+92Infinitus92@users.noreply.github.com",
+            "name": "Georgi Petroff",
+            "username": "92Infinitus92"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "48b0049650de89c086e9e28eeccf791533b88e6d",
+          "message": "feat(scenarios): add PancakeSwap CLMM support - state templates by pool address (#995)",
+          "timestamp": "2026-12-16T08:44:10-05:00",
+          "tree_id": "4e49f83124d7eb49ae69e84843bb99284f5b4c76",
+          "url": "https://github.com/solana-foundation/surfpool/commit/48b0049650de89c086e9e28eeccf791533b88e6d"
+        },
+        "date": 1797428926868,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 100,
+            "range": "99.6..100.4",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64654.4,
+            "range": "64148.8..65798.4",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2280.6,
+            "range": "2277.1..2344.7",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2232.4108444273243,
+            "range": "2221.4..2282.4",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2354,
+            "range": "2330.4..2420.2",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2303.2104295390645,
+            "range": "2277.2..2356.4",
             "unit": "tx/s"
           }
         ]
