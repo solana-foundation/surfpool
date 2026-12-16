@@ -7,6 +7,7 @@ use napi::{Error, Result, Status};
 use solana_keypair::Keypair;
 use solana_pubkey::Pubkey;
 use solana_signer::Signer;
+use solana_transaction::versioned::VersionedTransaction;
 use surfpool_sdk::{
     BlockProductionMode, SimnetEvent, Surfnet as NativeSurfnet,
     cheatcodes::builders::{DeployProgram, ResetAccount, SetTokenAccount, StreamAccount},
@@ -498,6 +499,76 @@ impl Surfnet {
             secret_key: keypair.to_bytes().to_vec(),
         }
     }
+
+    /// Fetch from the surfnet's remote the accounts a transaction names that
+    /// its SVM doesn't hold (its keys, lookup tables and program data), as
+    /// processing it over RPC would. `transaction` is its wire bytes.
+    /// Returns how many accounts it names; offline, fetches nothing.
+    #[napi]
+    pub fn vm_fetch_transaction_accounts(&self, transaction: Vec<u8>) -> Result<u32> {
+        let transaction = parse_transaction(&transaction)?;
+        let named = hiro_system_kit::nestable_block_on(
+            self.inner.vm().fetch_transaction_accounts(&transaction),
+        )
+        .map_err(sdk_error_to_napi)?;
+        Ok(u32::try_from(named).unwrap_or(u32::MAX))
+    }
+
+    /// Run a transaction against the SVM's accounts and say what it used,
+    /// past the RPC layer: no signature or blockhash check, nothing
+    /// fetched, no account changed. `transaction` is its wire bytes.
+    #[napi]
+    pub fn vm_estimate_transaction_cu(&self, transaction: Vec<u8>) -> Result<CuEstimate> {
+        let transaction = parse_transaction(&transaction)?;
+        let estimate = self
+            .inner
+            .vm()
+            .estimate_transaction_cu(transaction)
+            .map_err(sdk_error_to_napi)?;
+        Ok(CuEstimate {
+            // Compute units fit a JavaScript number exactly.
+            units_consumed: estimate.units_consumed as f64,
+            error: estimate.error.map(|error| error.to_string()),
+            logs: estimate.logs,
+        })
+    }
+
+    /// Move the SVM's slot and time together. The slot only moves forward.
+    #[napi]
+    pub fn vm_set_clock(&self, slot: f64, unix_timestamp: f64) -> Result<VmClock> {
+        let slot = f64_to_u64(slot, "slot")?;
+        if !unix_timestamp.is_finite() || unix_timestamp.fract() != 0.0 {
+            return Err(Error::new(
+                Status::InvalidArg,
+                "unixTimestamp must be an integer".to_string(),
+            ));
+        }
+        let clock = self
+            .inner
+            .vm()
+            .set_clock(slot, unix_timestamp as i64)
+            .map_err(sdk_error_to_napi)?;
+        Ok(vm_clock(clock.slot, clock.epoch, clock.unix_timestamp))
+    }
+
+    /// The Clock sysvar the SVM's transactions read.
+    #[napi]
+    pub fn vm_clock(&self) -> VmClock {
+        let clock = self.inner.vm().clock();
+        vm_clock(clock.slot, clock.epoch, clock.unix_timestamp)
+    }
+
+    /// Every restorable account the SVM holds, as `surfnet_exportSnapshot`
+    /// JSON, which `snapshot` loads at startup.
+    #[napi]
+    pub fn vm_export_snapshot(&self) -> Result<String> {
+        let snapshot = self
+            .inner
+            .vm()
+            .export_snapshot()
+            .map_err(sdk_error_to_napi)?;
+        serde_json::to_string(&snapshot).map_err(sdk_error_to_napi)
+    }
 }
 
 #[napi(object)]
@@ -515,6 +586,24 @@ pub struct SurfnetConfig {
     pub disable_features: Option<Vec<String>>,
     /// Activate all known agave feature gates. Applied before explicit enable/disable.
     pub all_features: Option<bool>,
+}
+
+/// What a transaction used, as `vm.estimateTransactionCu` found it.
+#[napi(object)]
+pub struct CuEstimate {
+    pub units_consumed: f64,
+    /// Why it failed, if it did: the units then cover only what ran.
+    pub error: Option<String>,
+    /// Its program logs, which say what each instruction used.
+    pub logs: Vec<String>,
+}
+
+/// The SVM's Clock sysvar.
+#[napi(object)]
+pub struct VmClock {
+    pub slot: f64,
+    pub epoch: f64,
+    pub unix_timestamp: f64,
 }
 
 #[napi(object)]
@@ -773,6 +862,34 @@ fn log_event(kind: &str, timestamp: String, message: String) -> SimnetEventValue
     value.timestamp = Some(timestamp);
     value.message = Some(message);
     value
+}
+
+/// The SVM's clock, as JavaScript numbers: slots, epochs and timestamps fit
+/// them exactly.
+fn vm_clock(slot: u64, epoch: u64, unix_timestamp: i64) -> VmClock {
+    VmClock {
+        slot: slot as f64,
+        epoch: epoch as f64,
+        unix_timestamp: unix_timestamp as f64,
+    }
+}
+
+/// The largest transaction accepted: a v1 transaction's 4,096 bytes.
+const TRANSACTION_BYTES_MAX: usize = 4_096;
+
+/// A transaction from its wire bytes.
+fn parse_transaction(bytes: &[u8]) -> Result<VersionedTransaction> {
+    if bytes.len() > TRANSACTION_BYTES_MAX {
+        return Err(Error::new(
+            Status::InvalidArg,
+            format!(
+                "transaction is {} bytes, past {TRANSACTION_BYTES_MAX}",
+                bytes.len()
+            ),
+        ));
+    }
+    wincode::deserialize(bytes)
+        .map_err(|e| Error::new(Status::InvalidArg, format!("transaction bytes: {e}")))
 }
 
 fn sdk_error_to_napi(error: impl ToString) -> Error {

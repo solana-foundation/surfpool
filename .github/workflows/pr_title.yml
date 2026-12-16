@@ -3,7 +3,7 @@ name: PR Title
 # Squash merges use the PR title as the commit message on main, and
 # release-please derives versions and the changelog from those messages.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
 
 permissions:
