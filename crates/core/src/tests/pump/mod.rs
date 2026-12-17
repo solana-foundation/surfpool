@@ -320,6 +320,50 @@ async fn live_accounts_shorter_than_their_idl_type_are_extended_then_written() {
     }
 }
 
+/// Garbage collection empties the VM's memory and keeps its database, so the program and a short
+/// curve can be saved only in the database. The curve still grows and takes the write.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_curve_saved_only_in_the_database_is_extended_then_written() {
+    let accounts = fetch(&[OLD_CURVE, CURVE]).await;
+    let virtual_quote = 7_000_000_007u64;
+    let curve_override = |address: Pubkey| {
+        OverrideInstance::new(
+            "pump-bonding-curve-custom".to_string(),
+            0,
+            AccountAddress::Pubkey(address.to_string()),
+        )
+        .with_values(HashMap::from([(
+            "virtual_quote_reserves".to_string(),
+            serde_json::json!(virtual_quote),
+        )]))
+    };
+    let (mut svm, _simnet_events_rx, _geyser_events_rx) = TestType::in_memory().initialize_svm();
+    svm.set_account(&OLD_CURVE, accounts[0].clone()).unwrap();
+    svm.set_account(&CURVE, accounts[1].clone()).unwrap();
+    // The first write puts the program into the local VM.
+    play(&mut svm, vec![curve_override(OLD_CURVE)], true)
+        .await
+        .unwrap();
+    assert_eq!(
+        svm.get_account(&OLD_CURVE).unwrap().unwrap().data.len(),
+        CURVE_IDL_LEN
+    );
+
+    svm.inner.garbage_collect(svm.feature_set.clone());
+    assert!(svm.inner.svm.get_account(&PUMP).is_none());
+    assert!(svm.inner.svm.get_account(&CURVE).is_none());
+    play(&mut svm, vec![curve_override(CURVE)], true)
+        .await
+        .unwrap();
+
+    let after = svm.get_account(&CURVE).unwrap().expect("curve");
+    assert_eq!(after.data.len(), CURVE_IDL_LEN);
+    assert_eq!(
+        read_u64(&after.data, CURVE_VIRTUAL_QUOTE_RESERVES_OFFSET),
+        virtual_quote
+    );
+}
+
 /// Catches collateral damage from the Borsh re-encode against real bytes: only the overridden
 /// fields may change, and the `extend_account` tail past the Borsh layout must survive.
 #[tokio::test]

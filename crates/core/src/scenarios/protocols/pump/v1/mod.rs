@@ -55,6 +55,9 @@ pub async fn extend_short_pump_account(
     load_program(svm, remote_ctx, &program).await?;
 
     let mut copy = svm.clone_for_profiling();
+    // A transaction reads only the VM's memory, and after garbage collection the account can be
+    // saved only in the database.
+    copy.inner.set_account(*address, account.clone())?;
     let payer = Keypair::new();
     copy.inner
         .airdrop(&payer.pubkey(), PAYER_LAMPORTS)
@@ -103,14 +106,16 @@ pub async fn extend_short_pump_account(
     Ok(extended)
 }
 
-/// Puts the program into the local VM from the datasource, unless it is already there.
+/// Puts the program and its program data into the VM's memory, from the database when garbage
+/// collection left them only there, or else from the datasource.
 async fn load_program(
     svm: &mut SurfnetSvm,
     remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
     program: &Pubkey,
 ) -> SurfpoolResult<()> {
-    if svm.inner.get_account(program)?.is_some() {
-        return Ok(());
+    let local = svm.inner.get_account_result(program)?;
+    if !local.is_none() {
+        return svm.apply_account_update(local, AccountUpdatePolicy::HydrateIfAbsent);
     }
     if svm.offline_accounts.contains_key(&program.to_string())? {
         return Err(SurfpoolError::internal(format!(
