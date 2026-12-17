@@ -82,8 +82,11 @@ const AMM_GLOBAL_CONFIG: Pubkey =
 
 /// The canonical PumpSwap pool of the migrated coin 7LSsEoJG…pump.
 const AMM_POOL: Pubkey = Pubkey::from_str_const("GseMAnNDvntR5uFePZ51yZBXzNSn7GdFPkfHwfr6d77J");
-/// A 256-byte bonding curve, 90 bytes longer than the bundled `BondingCurve` type.
+/// A 256-byte bonding curve, 50 bytes longer than the bundled `BondingCurve` type.
 const LONG_CURVE: Pubkey = Pubkey::from_str_const("JEKFMnxdTCH88x9HR6xPJb2jQxSaz5J5izwdWqrdW7m1");
+/// A 206-byte bonding curve that completed and migrated on 2026-12-04, so it no longer changes.
+const COMPLETE_CURVE: Pubkey =
+    Pubkey::from_str_const("qs4thJY11Kp3iWNwUjJydXuZ3k1LyButaVtRP1tN2ge");
 
 const BUY_V2_DISCRIMINATOR: [u8; 8] = [184, 23, 238, 97, 103, 197, 211, 61];
 const MIGRATE_V2_DISCRIMINATOR: [u8; 8] = [187, 203, 18, 31, 206, 237, 254, 41];
@@ -109,7 +112,7 @@ const AMM_LP_FEE_BASIS_POINTS_OFFSET: usize = 40;
 const AMM_DISABLE_FLAGS_OFFSET: usize = 56;
 const AMM_PROTOCOL_FEE_RECIPIENTS_OFFSET: usize = 57;
 const AMM_GLOBAL_CONFIG_IDL_LEN: usize = 949;
-const CURVE_IDL_LEN: usize = 166;
+const CURVE_IDL_LEN: usize = 206;
 const POOL_QUOTE_TOKEN_ACCOUNT_OFFSET: usize = 171;
 const POOL_LP_SUPPLY_OFFSET: usize = 203;
 const POOL_COIN_CREATOR_OFFSET: usize = 211;
@@ -144,7 +147,7 @@ async fn fetch(addresses: &[Pubkey]) -> Vec<Account> {
 async fn real_mainnet_accounts_round_trip_unchanged() {
     let cases: &[(&str, &str, Pubkey)] = &[
         ("pump-bonding-curve-custom", "BondingCurve", LONG_CURVE),
-        ("pump-bonding-curve-custom", "BondingCurve", CURVE),
+        ("pump-bonding-curve-custom", "BondingCurve", COMPLETE_CURVE),
         ("pump-global", "Global", PUMP_GLOBAL),
         ("pump-amm-canonical-pool", "Pool", AMM_POOL),
         ("pump-amm-global-config", "GlobalConfig", AMM_GLOBAL_CONFIG),
@@ -202,19 +205,26 @@ async fn real_mainnet_accounts_round_trip_unchanged() {
     }
 }
 
-/// The bundled IDLs come from pump-public-docs, and their `BondingCurve` (166 bytes) and `Pool`
+/// The bundled IDLs come from pump-public-docs, and their `BondingCurve` (206 bytes) and `Pool`
 /// (287 bytes) types are longer than many live accounts. An IDL write decodes the whole type, so
 /// on a shorter account the override is skipped with a warning and the account keeps every
 /// byte; the same override on a long enough account is written.
 ///
-/// Pump grows a short account when someone trades on it or extends it, so no live account stays
-/// short. Each case is a live account cut to `len` bytes; 150 is the end of an older
-/// `BondingCurve` layout. `a_pool_shorter_than_its_idl_type_is_left_unchanged` has the short pools.
+/// Pump grows a short account to its current layout when someone trades on it or extends it, so a
+/// short live curve is one nobody has touched since, such as the 166-byte `CURVE`. The other
+/// cases are live accounts cut to `len` bytes; 150 is the end of an older `BondingCurve` layout.
+/// `a_pool_shorter_than_its_idl_type_is_left_unchanged` has the short pools.
 #[tokio::test(flavor = "multi_thread")]
 async fn live_accounts_shorter_than_their_idl_type_are_left_unchanged() {
     let cases: &[(Pubkey, &str, usize, bool)] = &[
-        (CURVE, "pump-bonding-curve-custom", 150, false),
-        (CURVE, "pump-bonding-curve-custom", CURVE_IDL_LEN, true),
+        (COMPLETE_CURVE, "pump-bonding-curve-custom", 150, false),
+        (
+            COMPLETE_CURVE,
+            "pump-bonding-curve-custom",
+            CURVE_IDL_LEN,
+            true,
+        ),
+        (CURVE, "pump-bonding-curve-custom", 166, false),
         (LONG_CURVE, "pump-bonding-curve-custom", 256, true),
         (AMM_POOL, "pump-amm-pool-state", 300, true),
     ];

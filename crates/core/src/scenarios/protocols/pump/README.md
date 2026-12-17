@@ -11,13 +11,13 @@ life spans two on-chain programs, so the integration covers both:
 Both programs publish Anchor IDLs, so the templates use the standard IDL override path
 (no raw-offset layout needed).
 
-## Program identity (verified 2026-11-19)
+## Program identity (verified 2026-12-15)
 
 |                    | Pump                                           | PumpSwap                                       |
 | ------------------ | ---------------------------------------------- | ---------------------------------------------- |
 | Program ID         | `6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P`  | `pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA`  |
 | ProgramData        | `B5MvUwXdiW1NMM6QFFD3ssPKBujD4zMohncbM73Z2BQu` | `6naEzKeUuFh1Jeeu51NXQgr5qkXgXtc9WKNct4xynVJc` |
-| Last deployed slot | 469811025                                      | 469811067                                      |
+| Last deployed slot | 477469970                                      | 477469907                                      |
 
 A later deployment slot than the one above means the program was upgraded and this
 integration must be revisited (layouts, formulas, fee wiring).
@@ -26,12 +26,13 @@ integration must be revisited (layouts, formulas, fee wiring).
 
 An IDL write decodes the whole account type, so on an account shorter than its type it
 fails, and the surfnet skips the whole override with a warning. The bundled `BondingCurve`
-type is 166 bytes. A census of `BondingCurve` accounts on 2026-11-19 found 2,586,858 curves of
-166 or 256 bytes, which take writes, and at least 13 million curves of 49 to 151 bytes, which
-do not, such as the 150-byte Fartcoin curve `TBHe5tJnuT4CQbHorJ1uVdfUoaYGPKgfCpiv2jgesVN`. At
-least 9,457,515 of them are 125 to 151 bytes long and took writes with the 125-byte type of the
-on-chain IDL. The bundled `Global` type is 1,088 bytes, and the live account is 1,096 bytes. For `Pool` and
-`GlobalConfig`, see [`../pump-amm/README.md`](../pump-amm/README.md).
+type is 206 bytes. Pump grows a curve to 206 bytes when someone trades on it or extends it, so
+every curve traded since late November 2026 takes writes, and so do the 256-byte curves. A
+curve nobody has traded since keeps its older length and does not take writes: 166 bytes, or
+49 to 151 bytes for older ones such as the 150-byte Fartcoin curve
+`TBHe5tJnuT4CQbHorJ1uVdfUoaYGPKgfCpiv2jgesVN`. The bundled `Global` type is 1,104 bytes, the
+size of the live account. For `Pool` and `GlobalConfig`, see
+[`../pump-amm/README.md`](../pump-amm/README.md).
 
 Fees: every buy/sell passes the fee program's `FeeConfig` (market-cap fee tiers) as a
 required account under `pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ`; the flat
@@ -135,7 +136,7 @@ other byte (token_total_supply, creator, the extend_account tail) stays live. Ve
 re-opening the override in the Studio field editor, or via `getAccountInfo`: u64 LE at
 offsets 8 (virtual tokens), 16 (virtual quote), 24 (real tokens), 32 (real quote), bool
 at 48 (complete). The surfpool log must contain no `skipping override` line. The curve must
-be at least 166 bytes, the size of the bundled `BondingCurve` type (see
+be at least 206 bytes, the size of the bundled `BondingCurve` type (see
 [The bundled IDLs](#the-bundled-idls)).
 
 Variant — a semantically valid _completed_ curve (rejects buys/sells with
