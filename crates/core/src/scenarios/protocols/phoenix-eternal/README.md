@@ -1,6 +1,6 @@
 # Phoenix Eternal
 
-Surfpool bundles the Phoenix Eternal IDL and 23 override templates, so a scenario can put
+Surfpool bundles the Phoenix Eternal IDL and 22 override templates, so a scenario can put
 Phoenix perpetuals into the state your code needs to see: a market moved to a new price, traders
 set a planned distance from liquidation, a paused market, throttled withdrawals, spot collateral
 at a new price or discount. The templates only
@@ -31,7 +31,7 @@ write fails, the accounts written before it are put back. That holds for one tem
 templates of a scenario run one after another in their slot and are not one unit: a refused
 template is skipped and the ones before it stay applied.
 
-The collateral, funding payment, stop-loss and permission templates patch one field of one
+The trader collateral, funding payment, stop-loss and permission templates patch one field of one
 account. The maintenance described under "Keeping markets usable" also patches the PerpAssetMap
 and the spline collections directly.
 
