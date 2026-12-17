@@ -2,7 +2,7 @@
   "address": "KLend2g3cP87fffoy8q1mQqGKjrxjC8boSyAYavgmjD",
   "metadata": {
     "name": "kamino_lending",
-    "version": "1.27.0",
+    "version": "1.28.1",
     "spec": "0.1.0"
   },
   "instructions": [],
@@ -139,6 +139,33 @@
     }
   ],
   "types": [
+    {
+      "name": "ExchangeRateWithDecimals",
+      "docs": [
+        "The cToken-to-underlying exchange rate, split into two fields so this handler can skip an",
+        "on-chain `pow + divide` per call and let the caller fold both pieces into its own",
+        "fixed-point representation (e.g. for Scope, into `Price::exp`).",
+        "",
+        "The whole-cToken-to-whole-token rate is:",
+        "",
+        "```text",
+        "rate = exchange_rate_sf / 10^mint_decimals     (where exchange_rate_sf is `Fraction` bits)",
+        "```"
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "exchange_rate_sf",
+            "type": "u128"
+          },
+          {
+            "name": "mint_decimals",
+            "type": "u8"
+          }
+        ]
+      }
+    },
     {
       "name": "ReserveConfigCustomizationArgs",
       "docs": [
@@ -528,7 +555,7 @@
             "name": "DeprecatedUpdateMultiplierPoints"
           },
           {
-            "name": "UpdatePriceRefreshTriggerToMaxAgePct"
+            "name": "DeprecatedUpdatePriceRefreshTriggerToMaxAgePct"
           },
           {
             "name": "UpdateAutodeleverageEnabled"
@@ -761,7 +788,13 @@
         "",
         "When a borrow order entry on an Obligation (see [Obligation::get_borrow_order()]) is populated",
         "(i.e. non-zeroed), then the permissionless \"fill\" operations may borrow liquidity to the owner",
-        "according to this specification."
+        "according to this specification.",
+        "",
+        "Note: since a fill raises the obligation's LTV, it interacts with the obligation's LTV-based",
+        "stop-loss orders - see [ConditionType]'s documentation for details.",
+        "",
+        "Note: contrary to [ObligationOrder]s, a borrow order is independent of the obligation's debt",
+        "being cleared (see [obligation_order_operations::remove_all_orders])."
       ],
       "type": {
         "kind": "struct",
@@ -1214,21 +1247,19 @@
               "The exact meaning depends on the specific [Self::opportunity_type].",
               "",
               "Examples:",
-              "- when `opportunity_type == 0 (DeleverageSingleDebtAmount)`:",
+              "- when `opportunity_type == 0 (DeleverageDebtAmount)`:",
               "Assuming the obligation uses BTC collateral for SOL debt, then a value of `1_234_000_000`",
-              "here means that a liquidator may repay up to 1234000000 lamports (i.e. 1.234 SOL) on this",
+              "here means that an executor may repay up to 1234000000 lamports (i.e. 1.234 SOL) on this",
               "obligation.",
-              "Note: the special value of [Fraction::MAX] is *not* allowed in this case.",
-              "- when `opportunity_type == 1 (DeleverageAllDebtAmount)`:",
-              "The only allowed value in this case is [Fraction::MAX] (to emphasize that *all* debt",
-              "should be repaid)."
+              "Note: the special value of [Fraction::MAX] is *not* allowed in this case."
             ],
             "type": "u128"
           },
           {
             "name": "min_execution_bonus_bps",
             "docs": [
-              "A *minimum* additional fraction of collateral transferred to the liquidator, in bps.",
+              "A *minimum* execution bonus for the executor, in bps (a cut of the withdrawn collateral, or",
+              "of the new borrow).",
               "",
               "The minimum bonus is applied exactly when the [Self::condition_threshold_sf] is met, and",
               "grows linearly towards the [Self::max_execution_bonus_bps].",
@@ -1241,7 +1272,8 @@
           {
             "name": "max_execution_bonus_bps",
             "docs": [
-              "A *maximum* additional fraction of collateral transferred to the liquidator, in bps.",
+              "A *maximum* execution bonus for the executor, in bps (a cut of the withdrawn collateral, or",
+              "of the new borrow).",
               "",
               "The maximum bonus is applied at the relevant \"extreme\" state of the obligation, i.e.:",
               "- for a stop-loss condition, it is a point at which the obligation becomes liquidatable;",
@@ -1273,7 +1305,7 @@
             "docs": [
               "Serialized [OpportunityType].",
               "",
-              "Example: a value of `0` here denotes `DeleverageSingleDebtAmount` opportunity. Of course, to",
+              "Example: a value of `0` here denotes `DeleverageDebtAmount` opportunity. Of course, to",
               "interpret this opportunity, we also need to take the [Self::opportunity_parameter_sf] into",
               "account."
             ],
@@ -1282,16 +1314,63 @@
           {
             "name": "padding1",
             "docs": [
-              "Alignment padding.",
-              "The fields above take up 2+2+1+1 bytes = 48 bits, which means we need 80 bits = 10 bytes to",
-              "align with `u128`s."
+              "Alignment padding."
             ],
             "type": {
               "array": [
                 "u8",
-                10
+                2
               ]
             }
+          },
+          {
+            "name": "max_borrow_rate_bps",
+            "docs": [
+              "A maximum borrow rate of a *debt* reserve that can be used for this order's execution.",
+              "",
+              "If zeroed, then it means the order does not involve borrowing (i.e. it is deleveraging)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "min_debt_term_seconds",
+            "docs": [
+              "The minimum allowed debt term that the obligation owner agrees to.",
+              "The *debt* reserves used to execute this order *cannot* define their debt term *lower* than",
+              "this.",
+              "",
+              "If zeroed, then only open-term reserves may be used.",
+              "",
+              "Note: only effective when [Self::max_borrow_rate_bps] is non-zero, i.e. when the order",
+              "involves borrowing.",
+              "",
+              "Storage note: this field is `u32` (allowing for ~136 years), despite the other instances of",
+              "the same being `u64` (e.g. in borrow orders and auto-rollover) - the only reason here is",
+              "space savings (i.e. fitting into the existing padding)."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "debt_mint_address",
+            "docs": [
+              "The debt mint chosen by the obligation owner: the token to be borrowed (lever-up) or repaid",
+              "(deleverage).",
+              "",
+              "Some order types may allow a zeroed value here (meaning \"order executor chooses\") - see the",
+              "[OpportunityType] docs for details."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "collateral_mint_address",
+            "docs": [
+              "The collateral-side mint chosen by the opportunity: the token to be deposited (lever-up) or",
+              "seized (deleverage).",
+              "",
+              "Some order types may allow a zeroed value here (meaning \"order executor chooses\") - see the",
+              "[OpportunityType] docs for details."
+            ],
+            "type": "pubkey"
           },
           {
             "name": "padding2",
@@ -1302,7 +1381,7 @@
             "type": {
               "array": [
                 "u128",
-                5
+                1
               ]
             }
           }
@@ -2584,13 +2663,16 @@
             "type": "u8"
           },
           {
-            "name": "price_refresh_trigger_to_max_age_pct",
+            "name": "reserved2",
             "docs": [
-              "Refresh price from oracle only if it's older than this percentage of the price max age.",
-              "e.g. if the max age is set to 100s and this is set to 80%, the price will be refreshed if it's older than 80s.",
-              "Price is always refreshed if this set to 0."
+              "[DEPRECATED] Refresh price from oracle only if it's older than this percentage of the price max age"
             ],
-            "type": "u8"
+            "type": {
+              "array": [
+                "u8",
+                1
+              ]
+            }
           },
           {
             "name": "liquidation_max_debt_close_factor_pct",
@@ -2758,9 +2840,8 @@
           {
             "name": "price_triggered_liquidation_disabled",
             "docs": [
-              "Whether the liquidation operations that are triggered by price changes should be disabled.",
-              "This includes regular liquidation (i.e. LTV exceeding the unhealthy threshold) and some",
-              "obligation orders' execution.",
+              "Whether the liquidation operations that are triggered by price changes (i.e. LTV exceeding",
+              "the unhealthy threshold) should be disabled.",
               "",
               "*Caution:* this flag is *disabling* the liquidations when `1` - contrary to all the other",
               "liquidation-driving flags (see e.g. [Self::autodeleverage_enabled])."

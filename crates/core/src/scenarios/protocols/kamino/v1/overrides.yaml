@@ -523,7 +523,6 @@ templates:
         description: >-
           1 blocks all new borrows market-wide without touching deposits or withdrawals. Example: 1
       - "autodeleverage_enabled"
-      - "price_refresh_trigger_to_max_age_pct"
       - "liquidation_max_debt_close_factor_pct"
       - "insolvency_risk_unhealthy_ltv_pct"
       - "min_full_liquidation_value_threshold"
