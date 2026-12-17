@@ -7,10 +7,12 @@ Program: `pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA`.
 
 ## The bundled IDL
 
-The bundled `Pool` type is 287 bytes. An IDL write decodes the whole type, so on a shorter
-pool it fails, and the surfnet skips the whole override with a warning. A census of all
-1,610,872 `Pool` accounts on 2026-11-18 found 1,334,394 pools of 287, 300 or 301 bytes, which
-take writes, and 276,478 shorter pools, which do not:
+The bundled `Pool` type is 287 bytes. An IDL write decodes the whole type, so before it writes
+a shorter pool, the surfnet runs PumpSwap's own `extend_account` on a copy of the local VM,
+as PumpSwap does the next time the pool is traded. The pool keeps every byte it had, the new
+tail is zero, and the program pays the rent. If `extend_account` fails, the surfnet skips the
+whole override with a warning. A census of all 1,610,872 `Pool` accounts on 2026-11-18 found
+1,334,394 pools of 287, 300 or 301 bytes and 276,478 shorter pools:
 
 | Pool size (bytes) | 211    | 243    | 244    | 245     | 261   | 270 | 271    |
 | ----------------- | ------ | ------ | ------ | ------- | ----- | --- | ------ |

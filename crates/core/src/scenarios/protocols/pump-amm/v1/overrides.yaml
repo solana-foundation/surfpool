@@ -45,9 +45,8 @@ templates:
       spl-token-account-balance template; the vault addresses are in this Pool's
       pool_base_token_account and pool_quote_token_account fields.
 
-      The pool must be at least 287 bytes. On a shorter pool the whole override is skipped
-      with a warning, every field included. Pass a virtual_quote_reserves value outside the
-      i64 range as a decimal string.
+      A pool shorter than 287 bytes first grows with PumpSwap's own extend_account. Pass a
+      virtual_quote_reserves value outside the i64 range as a decimal string.
     address:
       type: pubkey
 
@@ -112,8 +111,7 @@ templates:
       did before, and a buy sized to the old price fails with ExceededSlippage (0x1774).
       Pass a value outside the i64 range as a decimal string.
 
-      The pool must be at least 287 bytes. On a shorter pool the whole override is skipped
-      with a warning, every field included.
+      A pool shorter than 287 bytes first grows with PumpSwap's own extend_account.
 
       FEES per swap: trades read the fee program's FeeConfig market-cap fee tiers — a
       required account of every buy and sell; GlobalConfig's flat lp_fee_basis_points +

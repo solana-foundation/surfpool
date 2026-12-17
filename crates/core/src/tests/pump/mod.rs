@@ -82,8 +82,13 @@ const AMM_GLOBAL_CONFIG: Pubkey =
 
 /// The canonical PumpSwap pool of the migrated coin 7LSsEoJG…pump.
 const AMM_POOL: Pubkey = Pubkey::from_str_const("GseMAnNDvntR5uFePZ51yZBXzNSn7GdFPkfHwfr6d77J");
-/// A 256-byte bonding curve, 90 bytes longer than the bundled `BondingCurve` type.
+/// A 256-byte bonding curve, 50 bytes longer than the bundled `BondingCurve` type.
 const LONG_CURVE: Pubkey = Pubkey::from_str_const("JEKFMnxdTCH88x9HR6xPJb2jQxSaz5J5izwdWqrdW7m1");
+/// A 206-byte bonding curve that completed and migrated on 2026-12-04, so it no longer changes.
+const COMPLETE_CURVE: Pubkey =
+    Pubkey::from_str_const("qs4thJY11Kp3iWNwUjJydXuZ3k1LyButaVtRP1tN2ge");
+/// Fartcoin's 150-byte bonding curve, from an older `BondingCurve` layout.
+const OLD_CURVE: Pubkey = Pubkey::from_str_const("TBHe5tJnuT4CQbHorJ1uVdfUoaYGPKgfCpiv2jgesVN");
 
 const BUY_V2_DISCRIMINATOR: [u8; 8] = [184, 23, 238, 97, 103, 197, 211, 61];
 const MIGRATE_V2_DISCRIMINATOR: [u8; 8] = [187, 203, 18, 31, 206, 237, 254, 41];
@@ -109,7 +114,7 @@ const AMM_LP_FEE_BASIS_POINTS_OFFSET: usize = 40;
 const AMM_DISABLE_FLAGS_OFFSET: usize = 56;
 const AMM_PROTOCOL_FEE_RECIPIENTS_OFFSET: usize = 57;
 const AMM_GLOBAL_CONFIG_IDL_LEN: usize = 949;
-const CURVE_IDL_LEN: usize = 166;
+const CURVE_IDL_LEN: usize = 206;
 const POOL_QUOTE_TOKEN_ACCOUNT_OFFSET: usize = 171;
 const POOL_LP_SUPPLY_OFFSET: usize = 203;
 const POOL_COIN_CREATOR_OFFSET: usize = 211;
@@ -144,7 +149,7 @@ async fn fetch(addresses: &[Pubkey]) -> Vec<Account> {
 async fn real_mainnet_accounts_round_trip_unchanged() {
     let cases: &[(&str, &str, Pubkey)] = &[
         ("pump-bonding-curve-custom", "BondingCurve", LONG_CURVE),
-        ("pump-bonding-curve-custom", "BondingCurve", CURVE),
+        ("pump-bonding-curve-custom", "BondingCurve", COMPLETE_CURVE),
         ("pump-global", "Global", PUMP_GLOBAL),
         ("pump-amm-canonical-pool", "Pool", AMM_POOL),
         ("pump-amm-global-config", "GlobalConfig", AMM_GLOBAL_CONFIG),
@@ -202,21 +207,23 @@ async fn real_mainnet_accounts_round_trip_unchanged() {
     }
 }
 
-/// The bundled IDLs come from pump-public-docs, and their `BondingCurve` (166 bytes) and `Pool`
+/// The bundled IDLs come from pump-public-docs, and their `BondingCurve` (206 bytes) and `Pool`
 /// (287 bytes) types are longer than many live accounts. An IDL write decodes the whole type, so
-/// on a shorter account the override is skipped with a warning and the account keeps every
-/// byte; the same override on a long enough account is written.
+/// on a shorter account the surfnet first runs the program's own `extend_account`, as Pump does
+/// the next time the account is traded, and then writes it. The bytes the account had stay, the
+/// new tail is zero but for the written field, and the program pays the rent for it.
 ///
-/// Pump grows a short account when someone trades on it or extends it, so no live account stays
-/// short. Each case is a live account cut to `len` bytes; 150 is the end of an older
-/// `BondingCurve` layout. `a_pool_shorter_than_its_idl_type_is_left_unchanged` has the short pools.
+/// A short live curve is one nobody has traded since Pump grew the type, such as the 166-byte
+/// `CURVE` and the 150-byte `OLD_CURVE`. The short pools are in
+/// `a_pool_shorter_than_its_idl_type_is_extended_then_written`.
 #[tokio::test(flavor = "multi_thread")]
-async fn live_accounts_shorter_than_their_idl_type_are_left_unchanged() {
-    let cases: &[(Pubkey, &str, usize, bool)] = &[
-        (CURVE, "pump-bonding-curve-custom", 150, false),
-        (CURVE, "pump-bonding-curve-custom", CURVE_IDL_LEN, true),
-        (LONG_CURVE, "pump-bonding-curve-custom", 256, true),
-        (AMM_POOL, "pump-amm-pool-state", 300, true),
+async fn live_accounts_shorter_than_their_idl_type_are_extended_then_written() {
+    let cases: &[(Pubkey, &str, usize)] = &[
+        (OLD_CURVE, "pump-bonding-curve-custom", 150),
+        (COMPLETE_CURVE, "pump-bonding-curve-custom", CURVE_IDL_LEN),
+        (CURVE, "pump-bonding-curve-custom", 166),
+        (LONG_CURVE, "pump-bonding-curve-custom", 256),
+        (AMM_POOL, "pump-amm-pool-state", 300),
     ];
     let mut addresses: Vec<Pubkey> = cases.iter().map(|case| case.0).collect();
     addresses.dedup();
@@ -227,20 +234,28 @@ async fn live_accounts_shorter_than_their_idl_type_are_left_unchanged() {
         .collect();
     let registry = TemplateRegistry::new();
 
-    for &(address, template_id, len, writable) in cases {
+    for &(address, template_id, len) in cases {
         let mut live = accounts[&address].clone();
         assert!(
             live.data.len() >= len,
             "{address} is shorter than {len} bytes"
         );
         live.data.truncate(len);
+        let (idl_len, written_bytes) = if template_id == "pump-amm-pool-state" {
+            (POOL_IDL_LEN, POOL_VIRTUAL_QUOTE_RESERVES)
+        } else {
+            (
+                CURVE_IDL_LEN,
+                CURVE_VIRTUAL_QUOTE_RESERVES_OFFSET..CURVE_VIRTUAL_QUOTE_RESERVES_OFFSET + 8,
+            )
+        };
         let template = registry.get(template_id).expect("template");
         let idl = template.idl.as_ref().expect("IDL");
         let (svm, _simnet_events_rx, _geyser_events_rx) = SurfnetSvm::default();
         let decoded = svm.get_forged_account_data(&address, &live.data, idl, &HashMap::new());
         assert_eq!(
             decoded.is_ok(),
-            writable,
+            len >= idl_len,
             "{address} ({len} bytes): {decoded:?}"
         );
 
@@ -256,30 +271,97 @@ async fn live_accounts_shorter_than_their_idl_type_are_left_unchanged() {
         )]));
         let (mut svm, _simnet_events_rx, _geyser_events_rx) = SurfnetSvm::default();
         svm.set_account(&address, live.clone()).unwrap();
-        play(&mut svm, vec![instance], false)
+        play(&mut svm, vec![instance], true)
             .await
             .unwrap_or_else(|e| panic!("{address} must not fail the scenario: {e}"));
 
         let after = svm.get_account(&address).unwrap().expect("account");
-        if writable {
-            assert_eq!(after.data.len(), len);
-            let written = if template_id == "pump-amm-pool-state" {
-                read_virtual_quote_reserves(&after.data)
-            } else {
-                i128::from(read_u64(&after.data, CURVE_VIRTUAL_QUOTE_RESERVES_OFFSET))
-            };
-            assert_eq!(
-                written,
-                i128::from(virtual_quote),
-                "{address} ({len} bytes) must be written"
-            );
+        let written = if template_id == "pump-amm-pool-state" {
+            read_virtual_quote_reserves(&after.data)
         } else {
-            assert_eq!(
-                after, live,
-                "{address} ({len} bytes) must be left unchanged"
+            i128::from(read_u64(&after.data, CURVE_VIRTUAL_QUOTE_RESERVES_OFFSET))
+        };
+        assert_eq!(
+            written,
+            i128::from(virtual_quote),
+            "{address} ({len} bytes) must be written"
+        );
+        assert_eq!(
+            (after.owner, after.executable),
+            (live.owner, live.executable)
+        );
+        let changed = diff_indices(&after.data[..len], &live.data);
+        assert!(
+            changed.iter().all(|i| written_bytes.contains(i)),
+            "{address} ({len} bytes): only the written field may change, got {changed:?}"
+        );
+        if len >= idl_len {
+            assert_eq!(after.data.len(), len, "{address} must keep its length");
+            assert_eq!(after.lamports, live.lamports);
+        } else {
+            assert!(
+                after.data.len() >= idl_len,
+                "{address} ({len} bytes) must grow to the type, got {}",
+                after.data.len()
+            );
+            let tail = diff_indices(&after.data[len..], &vec![0; after.data.len() - len]);
+            assert!(
+                tail.iter().all(|i| written_bytes.contains(&(len + i))),
+                "{address} ({len} bytes): the new tail must be zero but for the written field"
+            );
+            assert!(
+                after.lamports
+                    >= svm
+                        .inner
+                        .minimum_balance_for_rent_exemption(after.data.len()),
+                "{address} ({len} bytes) must stay rent-exempt after it grows"
             );
         }
     }
+}
+
+/// Garbage collection empties the VM's memory and keeps its database, so the program and a short
+/// curve can be saved only in the database. The curve still grows and takes the write.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_curve_saved_only_in_the_database_is_extended_then_written() {
+    let accounts = fetch(&[OLD_CURVE, CURVE]).await;
+    let virtual_quote = 7_000_000_007u64;
+    let curve_override = |address: Pubkey| {
+        OverrideInstance::new(
+            "pump-bonding-curve-custom".to_string(),
+            0,
+            AccountAddress::Pubkey(address.to_string()),
+        )
+        .with_values(HashMap::from([(
+            "virtual_quote_reserves".to_string(),
+            serde_json::json!(virtual_quote),
+        )]))
+    };
+    let (mut svm, _simnet_events_rx, _geyser_events_rx) = TestType::in_memory().initialize_svm();
+    svm.set_account(&OLD_CURVE, accounts[0].clone()).unwrap();
+    svm.set_account(&CURVE, accounts[1].clone()).unwrap();
+    // The first write puts the program into the local VM.
+    play(&mut svm, vec![curve_override(OLD_CURVE)], true)
+        .await
+        .unwrap();
+    assert_eq!(
+        svm.get_account(&OLD_CURVE).unwrap().unwrap().data.len(),
+        CURVE_IDL_LEN
+    );
+
+    svm.inner.garbage_collect(svm.feature_set.clone());
+    assert!(svm.inner.svm.get_account(&PUMP).is_none());
+    assert!(svm.inner.svm.get_account(&CURVE).is_none());
+    play(&mut svm, vec![curve_override(CURVE)], true)
+        .await
+        .unwrap();
+
+    let after = svm.get_account(&CURVE).unwrap().expect("curve");
+    assert_eq!(after.data.len(), CURVE_IDL_LEN);
+    assert_eq!(
+        read_u64(&after.data, CURVE_VIRTUAL_QUOTE_RESERVES_OFFSET),
+        virtual_quote
+    );
 }
 
 /// Catches collateral damage from the Borsh re-encode against real bytes: only the overridden
@@ -982,7 +1064,6 @@ async fn graduation_lifecycle(mayhem: bool) {
     let (rpc, locker, _runloop) = start_live_surfnet();
     let (mint, preparation) = create_graduation_candidate(&rpc, mayhem).await;
     let completing_buy_amount = preparation.completing_buy_amount;
-    let migration_reserve = preparation.migration_reserve;
 
     // The builder must derive its plan from the supplied curve state, not from
     // constants: a doubled virtual quote reserve must change the finishing buy.
@@ -1014,21 +1095,68 @@ async fn graduation_lifecycle(mayhem: bool) {
         "the graduation plan must be driven by the supplied curve state"
     );
 
+    graduate(&rpc, &locker, mint, preparation, &curve_account.data).await;
+}
+
+/// Graduates a live coin whose 166-byte curve nobody has traded since Pump grew `BondingCurve` to
+/// 206 bytes. The curve write extends the curve first, so the planned buy completes it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_curve_shorter_than_its_idl_type_graduates() {
+    let (rpc, locker, _runloop) = start_live_surfnet();
+    let account = |address: Pubkey| {
+        let rpc = &rpc;
+        async move { rpc.get_account(&address).await.unwrap() }
+    };
+    let curve = account(CURVE).await;
+    assert!(
+        curve.data.len() < CURVE_IDL_LEN,
+        "{CURVE} is {} bytes now: pick a curve nobody has traded since",
+        curve.data.len()
+    );
+    let preparation = build_pump_graduation_scenario(
+        MINT,
+        &account(MINT).await,
+        &curve,
+        &account(BASE_VAULT).await,
+        None,
+        &account(PUMP_GLOBAL).await,
+    )
+    .unwrap();
+    graduate(&rpc, &locker, MINT, preparation, &curve.data).await;
+    assert_eq!(account(CURVE).await.data.len(), CURVE_IDL_LEN);
+}
+
+/// Plays the graduation scenario, then buys the curve out and migrates it with real transactions.
+async fn graduate(
+    rpc: &RpcClient,
+    locker: &SurfnetSvmLocker,
+    mint: Pubkey,
+    preparation: PumpGraduationPreparation,
+    curve_data: &[u8],
+) {
+    let completing_buy_amount = preparation.completing_buy_amount;
+    let migration_reserve = preparation.migration_reserve;
     let user = Keypair::new();
     let global_data = rpc.get_account(&PUMP_GLOBAL).await.unwrap().data;
-    let fixture = GraduationFixture::new(user.pubkey(), mint, &curve_account.data, &global_data);
+    let fixture = GraduationFixture::new(user.pubkey(), mint, curve_data, &global_data);
 
     locker
         .with_svm_writer(|svm| svm.register_scenario(preparation.scenario, Some(0)))
         .unwrap();
+    let remote = Some((
+        SurfnetRemoteClient::new(
+            std::env::var(RPC_URL_ENV).unwrap_or_else(|_| DEFAULT_RPC_URL.to_string()),
+        ),
+        CommitmentConfig::confirmed(),
+    ));
     locker
-        .materialize_overrides_for_slot(&None, 1)
+        .materialize_overrides_for_slot(&remote, 1)
         .await
         .unwrap();
-    fund_user(&rpc, &fixture).await;
+    fund_user(rpc, &fixture).await;
 
     send_transaction(
-        &rpc,
+        rpc,
         &user,
         vec![build_buy_v2(&fixture, completing_buy_amount)],
     )
@@ -1045,17 +1173,17 @@ async fn graduation_lifecycle(mayhem: bool) {
         "buy should complete the curve"
     );
     assert_eq!(
-        token_amount(&rpc, &fixture.user_base).await,
+        token_amount(rpc, &fixture.user_base).await,
         completing_buy_amount,
         "user should receive the purchased base tokens"
     );
     assert_eq!(
-        token_amount(&rpc, &fixture.base_vault).await,
+        token_amount(rpc, &fixture.base_vault).await,
         migration_reserve,
         "buy should leave the migration reserve in the curve vault"
     );
 
-    send_transaction(&rpc, &user, build_migrate_v2(&fixture)).await;
+    send_transaction(rpc, &user, build_migrate_v2(&fixture)).await;
 
     assert_eq!(
         rpc.get_account(&fixture.pool).await.unwrap().owner,
@@ -1068,12 +1196,12 @@ async fn graduation_lifecycle(mayhem: bool) {
         "migrate should create a Token-2022 LP mint"
     );
     assert_eq!(
-        token_amount(&rpc, &fixture.pool_base).await,
+        token_amount(rpc, &fixture.pool_base).await,
         migration_reserve,
         "migrate should seed the pool with the reserved base liquidity"
     );
     assert!(
-        token_amount(&rpc, &fixture.pool_quote).await > 0,
+        token_amount(rpc, &fixture.pool_quote).await > 0,
         "migrate should seed the pool with quote liquidity"
     );
 }
@@ -1466,11 +1594,11 @@ async fn the_pool_template_writes_virtual_quote_reserves_by_address() {
     );
 }
 
-/// A pool shorter than the bundled 287-byte `Pool` type cannot be decoded, so the whole override
-/// is skipped with a warning: the scenario registers and plays without an error, and the pool
-/// keeps every byte, `lp_supply` included. A 287-byte pool is the shortest that takes the write.
+/// A pool shorter than the bundled 287-byte `Pool` type cannot be decoded, so PumpSwap's own
+/// `extend_account` grows it first. The pool keeps every byte it had but the two written fields,
+/// at each pool size the census found. A 287-byte pool takes the write without growing.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_pool_shorter_than_its_idl_type_is_left_unchanged() {
+async fn a_pool_shorter_than_its_idl_type_is_extended_then_written() {
     let live = fetch(&[AMM_POOL]).await.remove(0);
     let values = [
         ("lp_supply", serde_json::json!(9_876_543_210u64)),
@@ -1479,6 +1607,7 @@ async fn a_pool_shorter_than_its_idl_type_is_left_unchanged() {
             serde_json::json!(1_000_000_000u64),
         ),
     ];
+    let lp_supply = POOL_LP_SUPPLY_OFFSET..POOL_LP_SUPPLY_OFFSET + 8;
 
     for len in [211, 243, 244, 245, 260, 261, 270, 271, 286, 287] {
         let short = Account {
@@ -1490,25 +1619,42 @@ async fn a_pool_shorter_than_its_idl_type_is_left_unchanged() {
         play(
             &mut svm,
             vec![pool_override("pump-amm-canonical-pool", &values, false)],
-            false,
+            true,
         )
         .await
         .unwrap_or_else(|e| panic!("a {len}-byte pool must not fail the scenario: {e}"));
 
         let after = svm.get_account(&AMM_POOL).unwrap().expect("pool");
-        if len < POOL_IDL_LEN {
-            assert_eq!(after, short, "the {len}-byte pool must be left unchanged");
+        let diffs = diff_indices(&after.data[..len], &short.data);
+        assert!(
+            diffs
+                .iter()
+                .all(|i| lp_supply.contains(i) || POOL_VIRTUAL_QUOTE_RESERVES.contains(i)),
+            "a {len}-byte pool: only lp_supply and virtual_quote_reserves may change, got {diffs:?}"
+        );
+        assert_eq!(read_u64(&after.data, POOL_LP_SUPPLY_OFFSET), 9_876_543_210);
+        assert_eq!(read_virtual_quote_reserves(&after.data), 1_000_000_000);
+        if len >= POOL_IDL_LEN {
+            assert_eq!(after.data.len(), len);
         } else {
-            let lp_supply = POOL_LP_SUPPLY_OFFSET..POOL_LP_SUPPLY_OFFSET + 8;
-            let diffs = diff_indices(&after.data, &short.data);
             assert!(
-                diffs
-                    .iter()
-                    .all(|i| lp_supply.contains(i) || POOL_VIRTUAL_QUOTE_RESERVES.contains(i)),
-                "only lp_supply and virtual_quote_reserves may change, got {diffs:?}"
+                after.data.len() >= POOL_IDL_LEN,
+                "a {len}-byte pool must grow to the type, got {}",
+                after.data.len()
             );
-            assert_eq!(read_u64(&after.data, POOL_LP_SUPPLY_OFFSET), 9_876_543_210);
-            assert_eq!(read_virtual_quote_reserves(&after.data), 1_000_000_000);
+            let tail = diff_indices(&after.data[len..], &vec![0; after.data.len() - len]);
+            assert!(
+                tail.iter()
+                    .all(|i| POOL_VIRTUAL_QUOTE_RESERVES.contains(&(len + i))),
+                "a {len}-byte pool: the new tail must be zero but for virtual_quote_reserves"
+            );
+            assert!(
+                after.lamports
+                    >= svm
+                        .inner
+                        .minimum_balance_for_rent_exemption(after.data.len()),
+                "a {len}-byte pool must stay rent-exempt after it grows"
+            );
         }
     }
 }

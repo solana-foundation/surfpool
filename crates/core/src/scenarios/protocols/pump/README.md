@@ -11,26 +11,28 @@ life spans two on-chain programs, so the integration covers both:
 Both programs publish Anchor IDLs, so the templates use the standard IDL override path
 (no raw-offset layout needed).
 
-## Program identity (verified 2026-11-19)
+## Program identity (verified 2026-12-15)
 
 |                    | Pump                                           | PumpSwap                                       |
 | ------------------ | ---------------------------------------------- | ---------------------------------------------- |
 | Program ID         | `6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P`  | `pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA`  |
 | ProgramData        | `B5MvUwXdiW1NMM6QFFD3ssPKBujD4zMohncbM73Z2BQu` | `6naEzKeUuFh1Jeeu51NXQgr5qkXgXtc9WKNct4xynVJc` |
-| Last deployed slot | 469811025                                      | 469811067                                      |
+| Last deployed slot | 477469970                                      | 477469907                                      |
 
 A later deployment slot than the one above means the program was upgraded and this
 integration must be revisited (layouts, formulas, fee wiring).
 
 ## The bundled IDLs
 
-An IDL write decodes the whole account type, so on an account shorter than its type it
-fails, and the surfnet skips the whole override with a warning. The bundled `BondingCurve`
-type is 166 bytes. A census of `BondingCurve` accounts on 2026-11-19 found 2,586,858 curves of
-166 or 256 bytes, which take writes, and at least 13 million curves of 49 to 151 bytes, which
-do not, such as the 150-byte Fartcoin curve `TBHe5tJnuT4CQbHorJ1uVdfUoaYGPKgfCpiv2jgesVN`. At
-least 9,457,515 of them are 125 to 151 bytes long and took writes with the 125-byte type of the
-on-chain IDL. The bundled `Global` type is 1,088 bytes, and the live account is 1,096 bytes. For `Pool` and
+An IDL write decodes the whole account type. The bundled `BondingCurve` type is 206 bytes.
+Pump grows a curve to 206 bytes with its own `extend_account` when someone trades on it, so a
+curve nobody has traded since late November 2026 keeps its older length: 166 bytes, or 49 to
+151 bytes for older ones such as the 150-byte Fartcoin curve
+`TBHe5tJnuT4CQbHorJ1uVdfUoaYGPKgfCpiv2jgesVN`. Before an IDL write on a Pump or PumpSwap
+account shorter than its type, the surfnet runs that `extend_account` on a copy of the local
+VM and writes the grown account: the bytes it had stay, the new tail is zero, and the program
+pays the rent. If `extend_account` fails, the surfnet skips the whole override with a warning.
+The bundled `Global` type is 1,104 bytes, the size of the live account. For `Pool` and
 `GlobalConfig`, see [`../pump-amm/README.md`](../pump-amm/README.md).
 
 Fees: every buy/sell passes the fee program's `FeeConfig` (market-cap fee tiers) as a
@@ -134,8 +136,8 @@ Expected result: the coin's `BondingCurve` PDA holds exactly these values while 
 other byte (token_total_supply, creator, the extend_account tail) stays live. Verify by
 re-opening the override in the Studio field editor, or via `getAccountInfo`: u64 LE at
 offsets 8 (virtual tokens), 16 (virtual quote), 24 (real tokens), 32 (real quote), bool
-at 48 (complete). The surfpool log must contain no `skipping override` line. The curve must
-be at least 166 bytes, the size of the bundled `BondingCurve` type (see
+at 48 (complete). The surfpool log must contain no `skipping override` line. A curve shorter than
+the bundled 206-byte `BondingCurve` type grows to 206 bytes first (see
 [The bundled IDLs](#the-bundled-idls)).
 
 Variant — a semantically valid _completed_ curve (rejects buys/sells with
@@ -196,10 +198,10 @@ the registered template, supplies the mint and reserve value, and stores a norma
 it makes the same sell return more quote without touching any token balance. The template
 derives the canonical WSOL pool from `base_mint`. The value replaces the pool's current
 value V, which is not 0 on every pool; to scale the effective quote reserves by k, write
-k * (Q + V) - Q, where Q is the quote vault balance. If the derived pool is absent or shorter
-than the bundled 287-byte `Pool` type, the surfnet logs a warning and leaves the pool
-unchanged. After a successful Play, the identical sell transaction simulates with a higher
-quote-token output than before.
+k * (Q + V) - Q, where Q is the quote vault balance. If the derived pool is absent, the
+surfnet logs a warning and leaves it absent. A pool shorter than the bundled 287-byte `Pool`
+type grows first (see [`../pump-amm/README.md`](../pump-amm/README.md)). After a successful
+Play, the identical sell transaction simulates with a higher quote-token output than before.
 
 To move the balances themselves, override a vault with the `spl-token-account-balance`
 template instead. The vault addresses are in the pool's `pool_base_token_account` and

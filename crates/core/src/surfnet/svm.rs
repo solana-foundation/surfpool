@@ -105,8 +105,9 @@ use crate::{
     scenarios::{
         account_data_values,
         keep_alive::{KeepAliveBinding, KeepAliveSource},
-        protocols::phoenix_eternal::v1::state_builder::{
-            prepare_phoenix_override, write_all_or_none,
+        protocols::{
+            phoenix_eternal::v1::state_builder::{prepare_phoenix_override, write_all_or_none},
+            pump::v1::extend_short_pump_account,
         },
         template_registry,
     },
@@ -3961,6 +3962,25 @@ impl SurfnetSvm {
                 };
 
                 let idl = &versioned_idl.1;
+
+                let account = match extend_short_pump_account(
+                    self,
+                    remote_ctx,
+                    &account_pubkey,
+                    account,
+                    idl,
+                )
+                .await
+                {
+                    Ok(account) => account,
+                    Err(e) => {
+                        warn!(
+                            "Skipping override {} for {}: {}",
+                            override_instance.id, account_pubkey, e
+                        );
+                        continue;
+                    }
+                };
 
                 // Get account data
                 let account_data = account.data();
