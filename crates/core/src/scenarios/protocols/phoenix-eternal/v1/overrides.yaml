@@ -359,6 +359,40 @@ templates:
           current value
     llm_context: |
       Every field is optional: one left out keeps its current value. Pass values as decimal strings.
+      These settings act only on funding still to accrue. To charge open positions funding at
+      once, use phoenix-market-funding-payment.
+      Leave fetchBeforeUse false: a refetch puts every market's prices and factors back to
+      mainnet's while their order books keep earlier moves. list_phoenix_markets loads the map.
+    address:
+      type: pubkey
+      value: 2nHGAaEw3D5dd4hVueaUNoygkQFmoeKqRQWnSPqSMFUC
+
+  - id: phoenix-market-funding-payment
+    name: Phoenix Funding Payment
+    description: >-
+      Charge every long on one market funding at once, as a share of the mark price; a negative
+      share charges the shorts.
+    idl_account_name: PerpAssetMap
+    properties:
+      - path: symbol
+        type: dynamic_ref
+        label: Market Symbol
+        source: list_phoenix_markets
+        description: Exact Phoenix market symbol
+      - path: payment_percent
+        type: input
+        value_type: string
+        label: Funding payment (% of mark)
+        description: >-
+          Share of the mark price each long pays per unit of its position, for example 2; a
+          negative value makes the shorts pay the longs
+    llm_context: |
+      Moves the market's cumulative funding rate. Every open position then owes or is owed the
+      payment at once, as unsettled funding in its effective collateral: a long of 10 SOL at a
+      mark of 150 USD owes 30 USDC with payment_percent 2, and a short of 10 SOL is owed 30 USDC.
+      A position opened after the override pays nothing. A large payment leaves a long, or with
+      a negative value a short, liquidatable with no price change. Pass payment_percent as a
+      decimal string; payments at later slots add up.
       Leave fetchBeforeUse false: a refetch puts every market's prices and factors back to
       mainnet's while their order books keep earlier moves. list_phoenix_markets loads the map.
     address:
@@ -517,6 +551,89 @@ templates:
       type: pubkey
       value: 3c3NTwpg7yW91FxijkHBXwVH1xUifun3Z8TC5eW5Si3K
 
+  - id: phoenix-spot-price
+    name: Phoenix Spot Collateral Price
+    description: >-
+      Set the oracle price of a spot collateral asset that has its own price, in USD or as a
+      percentage change. It changes what every holder's balance is worth as margin.
+    idl_account_name: PerpAssetMap
+    properties:
+      - path: asset
+        type: input
+        value_type: string
+        label: Spot asset symbol
+        description: >-
+          Exact symbol of a spot collateral asset with its own oracle price, for example JitoSOL
+      - path: price_usd
+        type: input
+        value_type: string
+        label: Price (USD)
+        description: >-
+          The new price of one token in USD, for example 74.5; leave empty to give a percentage
+          instead
+      - path: change_percent
+        type: input
+        value_type: string
+        label: Change (%)
+        description: >-
+          Change from the current price in percent, for example -5 or 2.5; leave empty to give a
+          price instead
+    llm_context: |
+      Phoenix counts some SPL tokens as margin next to USDC. It values a few of them, liquid
+      staking tokens such as JitoSOL, at a price one key reports for that token alone. This
+      template sends that report, SetSpotAssetPrice, signed as the key. Phoenix then values every
+      holder's balance at the new price, less the asset's margin discount, so a drop can leave a
+      holder with positions liquidatable. Phoenix puts no bound on the move.
+      Give exactly one of price_usd and change_percent, as a decimal string. change_percent is
+      applied to the price when the override plays, so moves at later slots add up.
+      Phoenix values the other spot collateral assets and native SOL at the mark of a perpetual
+      market. This template refuses those; move that market with phoenix-oracle-price. A wrong
+      symbol is refused with the symbols Phoenix registers.
+      Leave fetchBeforeUse false: a refetch puts every market's prices and factors back to
+      mainnet's while their order books keep earlier moves.
+    address:
+      type: pubkey
+      value: 2nHGAaEw3D5dd4hVueaUNoygkQFmoeKqRQWnSPqSMFUC
+
+  - id: phoenix-spot-collateral
+    name: Phoenix Spot Collateral Settings
+    description: >-
+      Set the margin discount of one spot collateral asset, native SOL or an SPL token, which
+      decides how much of a holder's balance counts as margin.
+    idl_account_name: PerpAssetMap
+    properties:
+      - path: asset
+        type: input
+        value_type: string
+        label: Spot asset symbol
+        description: Exact symbol of a spot collateral asset, for example SOL or JitoSOL
+      - path: minMarginDiscount
+        type: input
+        value_type: string
+        label: Min margin discount (bps)
+        description: >-
+          Basis points Phoenix takes off the balance's value, at most the max discount; mainnet
+          assets use 2000 to 3500
+      - path: maxMarginDiscount
+        type: input
+        value_type: string
+        label: Max margin discount (bps)
+        description: >-
+          Basis points, at least the min discount; mainnet sets both to the same value
+    llm_context: |
+      Phoenix counts a spot balance as margin at its value less the margin discount: 5 tokens at
+      100 USD with a discount of 2000 count as 400 USDC. A higher discount lowers the effective
+      collateral of every holder at once, so a holder with positions can become liquidatable
+      with no price change. Set minMarginDiscount and maxMarginDiscount to the same value, as
+      mainnet does; Phoenix refuses a min above the max. Pass them as decimal strings.
+      A field left out keeps its current value. asset SOL is native SOL, which Phoenix values at
+      the SOL market's mark; move that price with phoenix-oracle-price. Any other symbol must be
+      an SPL asset Phoenix registers; a wrong one is refused with the symbols it registers.
+      Leave fetchBeforeUse false: a refetch puts every market's prices and factors back to
+      mainnet's while their order books keep earlier moves. list_phoenix_markets loads the map.
+    address:
+      type: pubkey
+      value: 2nHGAaEw3D5dd4hVueaUNoygkQFmoeKqRQWnSPqSMFUC
   - id: phoenix-trader-fees
     name: Phoenix Trader Fees
     description: >-

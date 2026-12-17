@@ -4,7 +4,7 @@ use phoenix_rise_accounts::{
     PhoenixAccountDecodeError,
     orderbook::{ORDERBOOK_CAPACITY, Orderbook},
     pda::{derive_permission_address, derive_spline_collection_address},
-    perp_asset_map::{PerpAssetMap, PerpAssetMetadataEntry},
+    perp_asset_map::{PerpAssetMap, PerpAssetMetadataEntry, SpotCollateralAsset},
     spline_collection::SplineCollection,
     trader::TraderHeader,
 };
@@ -55,6 +55,38 @@ pub(crate) fn map_entries(
         .iter()
         .collect::<Result<_, _>>()
         .map_err(invalid)
+}
+
+/// Every SPL spot collateral asset the PerpAssetMap registers, in storage order.
+pub(crate) fn spot_assets(
+    perp_asset_map: &Pubkey,
+    data: &[u8],
+) -> SurfpoolResult<Vec<SpotCollateralAsset>> {
+    let invalid = |e: PhoenixAccountDecodeError| invalid_perp_asset_map(perp_asset_map, e);
+    PerpAssetMap::try_from_account_bytes(data)
+        .map_err(invalid)?
+        .spot_collaterals()
+        .collect::<Result<_, _>>()
+        .map_err(invalid)
+}
+
+/// The spot collateral asset `symbol`, or an error that names the ones Phoenix registers.
+pub(crate) fn spot_asset(
+    perp_asset_map: &Pubkey,
+    data: &[u8],
+    symbol: &str,
+) -> SurfpoolResult<SpotCollateralAsset> {
+    let assets = spot_assets(perp_asset_map, data)?;
+    let listed: Vec<&str> = assets.iter().map(|asset| asset.symbol.as_str()).collect();
+    let listed = listed.join(", ");
+    assets
+        .into_iter()
+        .find(|asset| asset.symbol.matches(symbol))
+        .ok_or_else(|| {
+            SurfpoolError::internal(format!(
+                "Phoenix lists no spot collateral asset {symbol}; it lists {listed}"
+            ))
+        })
 }
 
 /// Every market the PerpAssetMap lists, by symbol.
@@ -506,6 +538,67 @@ pub(crate) mod tests {
         data[32..36].copy_from_slice(&1_u32.to_le_bytes());
         data[36..40].copy_from_slice(&0_u32.to_le_bytes());
         data
+    }
+
+    /// Where the second slot of the map starts, and where the metadata of the first asset in a spot
+    /// collection there starts: after the slot's 16-byte symbol, the collection's 8-byte header and
+    /// the entry's 16-byte symbol, asset index and padding.
+    pub(crate) const SPOT_SLOT_START: usize = 48 + 1_584;
+    pub(crate) const FIRST_SPOT_METADATA_START: usize = SPOT_SLOT_START + 16 + 8 + 24;
+
+    /// The SOL fixture with a spot collection in its second slot: JitoSOL with its own oracle
+    /// price of 75 USD and a stale threshold of 600 slots, then cbBTC valued at a perpetual market.
+    pub(crate) fn perp_asset_map_with_spot_assets() -> Vec<u8> {
+        let mut data = perp_asset_map_fixture();
+        data[32..36].copy_from_slice(&2_u32.to_le_bytes());
+        data[SPOT_SLOT_START + 1_583] =
+            phoenix_rise_accounts::perp_asset_map::ASSET_MAP_VARIANT_SPOT;
+        for (entry, (symbol, flags)) in [("JitoSOL", 1_u8), ("cbBTC", 3)].into_iter().enumerate() {
+            let start = FIRST_SPOT_METADATA_START - 24 + entry * 344;
+            data[start..start + symbol.len()].copy_from_slice(symbol.as_bytes());
+            let index = 0xFFFE_0000_u32 + entry as u32;
+            data[start + 16..start + 20].copy_from_slice(&index.to_le_bytes());
+            let metadata = start + 24;
+            data[metadata..metadata + 32].copy_from_slice(&[entry as u8 + 1; 32]);
+            data[metadata + 104] = flags;
+        }
+        let price = FIRST_SPOT_METADATA_START + 112;
+        data[price + 16..price + 24].copy_from_slice(&75_000_000_u64.to_le_bytes());
+        data[price + 24] = 6;
+        data[price + 64..price + 72].copy_from_slice(&600_u64.to_le_bytes());
+        data[price + 72..price + 80].copy_from_slice(&1_u64.to_le_bytes());
+        data
+    }
+
+    #[test]
+    fn a_spot_asset_is_found_by_symbol_and_an_unknown_one_names_those_listed() {
+        let data = perp_asset_map_with_spot_assets();
+        let jitosol = spot_asset(&PHOENIX_PERP_ASSET_MAP, &data, "JitoSOL").unwrap();
+        assert_eq!(jitosol.asset_index, 0xFFFE_0000);
+        let price = jitosol.metadata.oracle_price().expect("its own price");
+        assert_eq!(
+            (price.ticks().as_inner(), price.stale_threshold_slots()),
+            (75_000_000, 600)
+        );
+        let cbbtc = spot_asset(&PHOENIX_PERP_ASSET_MAP, &data, "cbBTC").unwrap();
+        assert!(cbbtc.metadata.oracle_price().is_none());
+
+        let unknown = spot_asset(&PHOENIX_PERP_ASSET_MAP, &data, "SOL").unwrap_err();
+        assert!(
+            unknown.to_string().contains("it lists JitoSOL, cbBTC"),
+            "{unknown}"
+        );
+        let account = Account {
+            data,
+            ..perp_asset_map_account()
+        };
+        assert_eq!(
+            phoenix_markets(PHOENIX_PERP_ASSET_MAP, &account)
+                .unwrap()
+                .len(),
+            1,
+            "a spot collection is not a market"
+        );
     }
 
     pub(crate) fn perp_asset_map_account() -> Account {

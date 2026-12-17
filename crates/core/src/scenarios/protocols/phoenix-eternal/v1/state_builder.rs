@@ -2,7 +2,8 @@ use core::mem::size_of;
 use std::{collections::HashMap, str::FromStr, sync::OnceLock};
 
 use anchor_lang_idl::types::{
-    IdlDefinedFields, IdlInstruction, IdlInstructionAccountItem, IdlType, IdlTypeDef, IdlTypeDefTy,
+    IdlDefinedFields, IdlField, IdlInstruction, IdlInstructionAccountItem, IdlType, IdlTypeDef,
+    IdlTypeDefTy,
 };
 use log::warn;
 use phoenix_rise_accounts::{
@@ -27,7 +28,7 @@ use txtx_addon_network_svm::codec::idl::borsh_encode_value_to_idl_type;
 use super::{
     market::{
         Market, MarketContext, invalid_perp_asset_map, map_entries, move_market, phoenix_markets,
-        uncross_market,
+        spot_asset, spot_assets, uncross_market,
     },
     trader::{cancel_order_writes, collateral_writes},
 };
@@ -176,6 +177,8 @@ fn encode_instruction(
     }
 
     let mut metas = Vec::with_capacity(definition.accounts.len());
+    // Phoenix reads an optional account by its position, so one left out ends the list.
+    let mut left_out = None;
     for item in &definition.accounts {
         let IdlInstructionAccountItem::Single(account) = item else {
             return Err(SurfpoolError::internal(format!(
@@ -183,11 +186,21 @@ fn encode_instruction(
             )));
         };
         let Some((_, pubkey)) = accounts.iter().find(|(given, _)| *given == account.name) else {
+            if account.optional {
+                left_out.get_or_insert(&account.name);
+                continue;
+            }
             return Err(SurfpoolError::internal(format!(
                 "{name} needs the account {}",
                 account.name
             )));
         };
+        if let Some(optional) = left_out {
+            return Err(SurfpoolError::internal(format!(
+                "{name} takes the account {} only after {optional}",
+                account.name
+            )));
+        }
         metas.push(AccountMeta {
             pubkey: *pubkey,
             is_signer: account.signer,
@@ -230,6 +243,7 @@ fn defined<'t>(ty: &IdlType, types: &'t [IdlTypeDef]) -> Option<&'t IdlTypeDefTy
 
 /// The arguments of `name` built from a template's flat values: every IDL field takes the value
 /// named after it, a market symbol fills `perpAssetSymbol`, and an optional field left out is kept.
+/// A field that is itself a struct of several fields takes them from the same values.
 pub fn instruction_args(
     name: &str,
     values: &HashMap<String, serde_json::Value>,
@@ -247,28 +261,43 @@ pub fn instruction_args(
                 arg.name
             )));
         };
-        let mut object = serde_json::Map::new();
-        for field in fields {
-            let value = if field.name == "perpAssetSymbol" {
-                let symbol = symbol.ok_or_else(|| {
-                    SurfpoolError::internal(format!("{name} needs a market symbol"))
-                })?;
-                serde_json::json!({ "symbolBytes": symbol_bytes(symbol) })
-            } else if let Some(value) = given(values, &field.name) {
-                shape(value, &field.ty, &idl.types)?
-            } else if matches!(field.ty, IdlType::Option(_)) {
-                serde_json::Value::Null
-            } else {
-                return Err(SurfpoolError::internal(format!(
-                    "{name} needs {}",
-                    field.name
-                )));
-            };
-            object.insert(field.name.clone(), value);
-        }
-        args.insert(arg.name.clone(), object.into());
+        args.insert(arg.name.clone(), struct_args(name, fields, values, symbol)?);
     }
     Ok(args.into())
+}
+
+fn struct_args(
+    name: &str,
+    fields: &[IdlField],
+    values: &HashMap<String, serde_json::Value>,
+    symbol: Option<&str>,
+) -> SurfpoolResult<serde_json::Value> {
+    let types = &phoenix_idl().types;
+    let mut object = serde_json::Map::new();
+    for field in fields {
+        let value = if field.name == "perpAssetSymbol" {
+            let symbol = symbol
+                .ok_or_else(|| SurfpoolError::internal(format!("{name} needs a market symbol")))?;
+            serde_json::json!({ "symbolBytes": symbol_bytes(symbol) })
+        } else if let Some(value) = given(values, &field.name) {
+            shape(value, &field.ty, types)?
+        } else if matches!(field.ty, IdlType::Option(_)) {
+            serde_json::Value::Null
+        } else if let Some(IdlTypeDefTy::Struct {
+            fields: Some(IdlDefinedFields::Named(nested)),
+        }) = defined(&field.ty, types)
+            && nested.len() > 1
+        {
+            struct_args(name, nested, values, symbol)?
+        } else {
+            return Err(SurfpoolError::internal(format!(
+                "{name} needs {}",
+                field.name
+            )));
+        };
+        object.insert(field.name.clone(), value);
+    }
+    Ok(object.into())
 }
 
 /// A template value in the JSON shape the IDL encoder expects for `ty`: decimal strings become
@@ -538,6 +567,15 @@ const TRADER_FIELD: &str = "trader";
 const TARGET_TICKS_FIELD: &str = "target_ticks";
 const CHANGE_PERCENT_FIELD: &str = "change_percent";
 const EFFECTIVE_COLLATERAL_FIELD: &str = "effective_collateral_usdc";
+const SPOT_ASSET_FIELD: &str = "asset";
+const PRICE_USD_FIELD: &str = "price_usd";
+const PAYMENT_PERCENT_FIELD: &str = "payment_percent";
+
+/// phoenix-rise-accounts keeps two fields of a spot collateral asset's own price private. In the
+/// bytes of its `SpotCollateralMetadata`, the key that reports the price is at 144 and the stale
+/// threshold, in slots, at 176.
+const SPOT_PRICE_AUTHORITY_START: usize = 144;
+const SPOT_STALE_THRESHOLD_START: usize = 176;
 
 /// The GlobalConfig role that signs a configuration instruction on mainnet.
 #[derive(Clone, Copy, Debug)]
@@ -549,7 +587,7 @@ enum Role {
 
 /// Templates that run one of Phoenix's own configuration instructions, as the role that signs it
 /// on mainnet. Each template's fields are named after the instruction's IDL fields.
-const CONFIG_TEMPLATES: [(&str, &str, Role); 12] = [
+const CONFIG_TEMPLATES: [(&str, &str, Role); 13] = [
     (
         "phoenix-market-risk-factors",
         "UpdatePerpRiskFactors",
@@ -596,6 +634,11 @@ const CONFIG_TEMPLATES: [(&str, &str, Role); 12] = [
     (
         TRADER_CAPABILITIES_TEMPLATE_ID,
         "SetTraderCapability",
+        Role::Risk,
+    ),
+    (
+        "phoenix-spot-collateral",
+        "ConfigureSpotCollateral",
         Role::Risk,
     ),
 ];
@@ -666,15 +709,82 @@ async fn run_config_template(
             }
         }
     }
+    let mut instruction = instruction;
+    if instruction == "ConfigureSpotCollateral" {
+        let symbol = text_input(&values, SPOT_ASSET_FIELD)?;
+        // Native SOL is not in the PerpAssetMap's spot list: GlobalConfig holds its settings.
+        if symbol == "SOL" {
+            instruction = "ConfigureNativeSol";
+        } else {
+            let map = local_account(svm, &exchange.perp_asset_map)?;
+            let asset = spot_asset(&exchange.perp_asset_map, &map.data, symbol)?;
+            values.insert("spotAssetIndex".to_string(), asset.asset_index.into());
+        }
+    }
     let args = if template_id == TRADER_CAPABILITIES_TEMPLATE_ID {
         capability_toggles(&values)?
     } else {
         instruction_args(instruction, &values, symbol)?
     };
-    run_instructions(
-        svm,
-        &[phoenix_instruction_from(instruction, &known, &args)?],
-    )
+    let encoded = phoenix_instruction_from(instruction, &known, &args)?;
+    if instruction == "UpdateFundingParameters" {
+        return run_funding_instruction(svm, encoded, &values);
+    }
+    run_instructions(svm, &[encoded])
+}
+
+/// The funding fields Phoenix added to `UpdateFundingParameters`: three options at its end, one
+/// byte each when left out. A program from before them takes the instruction without those bytes.
+const FUNDING_EXTENSIONS: [&str; 3] = [
+    "fundingClampCenter",
+    "fundingClampBandRadius",
+    "fundingDivisor",
+];
+
+/// Runs the funding instruction as the bundled IDL encodes it. A snapshot can hold a Phoenix
+/// program from before the extensions, so a refused instruction that sets none of them runs once
+/// more without them, on its own copy of the local VM.
+fn run_funding_instruction(
+    svm: &SurfnetSvm,
+    instruction: Instruction,
+    values: &HashMap<String, serde_json::Value>,
+) -> SurfpoolResult<Vec<(Pubkey, Account)>> {
+    let current_error = match run_instructions(svm, std::slice::from_ref(&instruction)) {
+        Ok(writes) => return Ok(writes),
+        Err(error) => error,
+    };
+    let Some(legacy) = legacy_funding_instruction(instruction, values) else {
+        return Err(current_error);
+    };
+    run_instructions(svm, &[legacy]).map_err(|legacy_error| {
+        SurfpoolError::internal(format!(
+            "funding instruction rejected in both formats; current: {current_error}; legacy: \
+             {legacy_error}"
+        ))
+    })
+}
+
+/// The instruction without the extensions, or `None` when the override sets one of them, zero
+/// included: a setting asked for is never dropped.
+fn legacy_funding_instruction(
+    mut instruction: Instruction,
+    values: &HashMap<String, serde_json::Value>,
+) -> Option<Instruction> {
+    if FUNDING_EXTENSIONS
+        .iter()
+        .any(|field| given(values, field).is_some())
+    {
+        return None;
+    }
+    let legacy_len = instruction
+        .data
+        .len()
+        .checked_sub(FUNDING_EXTENSIONS.len())?;
+    if instruction.data[legacy_len..].iter().any(|tag| *tag != 0) {
+        return None;
+    }
+    instruction.data.truncate(legacy_len);
+    Some(instruction)
 }
 
 /// A template input, unless it was left out, left empty or null.
@@ -773,6 +883,21 @@ pub async fn prepare_phoenix_override(
             let mut context = MarketContext::load(svm, remote_ctx, symbol).await?;
             let target_ticks = oracle_target(values, context.market.mark_ticks)?;
             run_instructions(svm, &context.oracle_reports(target_ticks)?).map(Some)
+        }
+        "phoenix-spot-price" => spot_price_writes(svm, remote_ctx, values).await.map(Some),
+        "phoenix-market-funding-payment" => {
+            let symbol = text_input(values, MARKET_SYMBOL_FIELD)?;
+            let percent = given(values, PAYMENT_PERCENT_FIELD)
+                .and_then(decimal)
+                .ok_or_else(|| {
+                    SurfpoolError::internal(format!(
+                        "{PAYMENT_PERCENT_FIELD} must be a number such as 2 or -0.5"
+                    ))
+                })?;
+            hydrate(svm, remote_ctx, &[PHOENIX_PERP_ASSET_MAP]).await?;
+            let mut map = local_account(svm, &PHOENIX_PERP_ASSET_MAP)?;
+            map.data = charge_funding(&PHOENIX_PERP_ASSET_MAP, &map.data, symbol, percent)?;
+            Ok(Some(vec![(PHOENIX_PERP_ASSET_MAP, map)]))
         }
         "phoenix-trader-cancel-orders" => {
             let text = text_input(values, TRADER_FIELD)?;
@@ -883,6 +1008,81 @@ fn percent_of(mark_ticks: u64, percent: &serde_json::Value) -> SurfpoolResult<u6
         )));
     }
     Ok(moved as u64)
+}
+
+/// The writes of `SetSpotAssetPrice` on a spot collateral asset that has its own oracle price,
+/// signed by the key that reports it on mainnet.
+async fn spot_price_writes(
+    svm: &mut SurfnetSvm,
+    remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
+    values: &HashMap<String, serde_json::Value>,
+) -> SurfpoolResult<Vec<(Pubkey, Account)>> {
+    let exchange = Exchange::load(svm, remote_ctx).await?;
+    hydrate(svm, remote_ctx, &[exchange.perp_asset_map]).await?;
+    let map = local_account(svm, &exchange.perp_asset_map)?;
+    let symbol = text_input(values, SPOT_ASSET_FIELD)?;
+    let asset = spot_asset(&exchange.perp_asset_map, &map.data, symbol)?;
+    let Some(price) = asset.metadata.oracle_price() else {
+        return Err(SurfpoolError::internal(format!(
+            "{symbol} is valued at the oracle price of a perpetual market; move that market with \
+             phoenix-oracle-price"
+        )));
+    };
+    let current_usd = price.ticks().as_inner() as f64
+        * price.tick_size().as_inner() as f64
+        * 10_f64.powi(i32::from(price.base_lot_decimals()) - 6);
+    let value = spot_price_value(values, current_usd, price.price_expo())?;
+    let mut authority = [0_u8; 32];
+    authority
+        .copy_from_slice(&bytemuck::bytes_of(&asset.metadata)[SPOT_PRICE_AUTHORITY_START..][..32]);
+    let set_price = phoenix_instruction(
+        "SetSpotAssetPrice",
+        &[
+            ("phoenixProgram", PHOENIX_PROGRAM_ID),
+            ("phoenixLogAuthority", log_authority()),
+            ("globalConfiguration", PHOENIX_GLOBAL_CONFIG),
+            ("proxyAuthority", Pubkey::new_from_array(authority)),
+            ("spotAssetMap", exchange.perp_asset_map),
+        ],
+        &serde_json::json!({ "params": {
+            "symbol": { "symbolBytes": symbol_bytes(symbol) },
+            "assetIndex": asset.asset_index,
+            "price": { "value": value, "expo": price.price_expo() },
+        } }),
+    )?;
+    run_instructions(svm, &[set_price])
+}
+
+/// The price `SetSpotAssetPrice` takes at the asset's exponent: `price_usd` as given, or
+/// `change_percent` applied to the current price in USD.
+fn spot_price_value(
+    values: &HashMap<String, serde_json::Value>,
+    current_usd: f64,
+    expo: u8,
+) -> SurfpoolResult<u64> {
+    let usd = match (
+        given(values, PRICE_USD_FIELD),
+        given(values, CHANGE_PERCENT_FIELD),
+    ) {
+        (Some(usd), None) => decimal(usd),
+        (None, Some(percent)) => {
+            decimal(percent).map(|percent| current_usd * (1.0 + percent / 100.0))
+        }
+        _ => {
+            return Err(SurfpoolError::internal(format!(
+                "set exactly one of {PRICE_USD_FIELD} and {CHANGE_PERCENT_FIELD}"
+            )));
+        }
+    };
+    usd.map(|usd| (usd * 10_f64.powi(i32::from(expo))).round())
+        .filter(|value| (1.0..u64::MAX as f64).contains(value))
+        .map(|value| value as u64)
+        .ok_or_else(|| {
+            SurfpoolError::internal(format!(
+                "{PRICE_USD_FIELD} or {CHANGE_PERCENT_FIELD} must be a number that leaves a \
+                 positive price"
+            ))
+        })
 }
 
 /// A decimal string or a JSON number, while it is finite.
@@ -1017,8 +1217,9 @@ fn markets_in_map(
     Ok(markets)
 }
 
-/// The map with every market's spot and perp oracle stale threshold raised to
-/// [`RAISED_STALE_THRESHOLD_SLOTS`], or `None` when they already are. A higher threshold is kept.
+/// The map with every market's spot and perp oracle stale threshold, and that of every spot
+/// collateral asset's own price, raised to [`RAISED_STALE_THRESHOLD_SLOTS`], or `None` when they
+/// already are. A higher threshold is kept.
 fn raise_stale_thresholds(account_pubkey: &Pubkey, data: &[u8]) -> SurfpoolResult<Option<Vec<u8>>> {
     let price_len = size_of::<PriceComponent>();
     let mut patched: Option<Vec<u8>> = None;
@@ -1040,6 +1241,30 @@ fn raise_stale_thresholds(account_pubkey: &Pubkey, data: &[u8]) -> SurfpoolResul
             patched.get_or_insert_with(|| data.to_vec())[offset..offset + price_len]
                 .copy_from_slice(bytemuck::bytes_of(&price));
         }
+    }
+    // Phoenix refuses the margin of a trader that holds a spot collateral asset whose own price is
+    // older than its threshold, and nobody reports that price locally.
+    for asset in spot_assets(account_pubkey, data)? {
+        let stale_after = asset
+            .metadata
+            .oracle_price()
+            .map(|price| price.stale_threshold_slots());
+        if stale_after.is_none_or(|slots| slots >= RAISED_STALE_THRESHOLD_SLOTS) {
+            continue;
+        }
+        let metadata = bytemuck::bytes_of(&asset.metadata);
+        let start = data
+            .windows(metadata.len())
+            .position(|window| window == metadata)
+            .ok_or_else(|| {
+                invalid_perp_asset_map(
+                    account_pubkey,
+                    "Phoenix spot collateral metadata was not found",
+                )
+            })?
+            + SPOT_STALE_THRESHOLD_START;
+        patched.get_or_insert_with(|| data.to_vec())[start..start + 8]
+            .copy_from_slice(&RAISED_STALE_THRESHOLD_SLOTS.to_le_bytes());
     }
     Ok(patched)
 }
@@ -1107,17 +1332,64 @@ fn rewind_funding_timestamps(
             }
         }
         if rewound {
-            // The metadata layout is private to the crate, so the field's offset is taken from
-            // the decoded copy.
-            let start = offset
-                + metadata.funding_accumulator() as *const FundingAccumulator as usize
-                - metadata.as_bytes().as_ptr() as usize;
+            let start = funding_accumulator_start(offset, &metadata);
             patched.get_or_insert_with(|| data.to_vec())
                 [start..start + size_of::<FundingAccumulator>()]
                 .copy_from_slice(bytemuck::bytes_of(&funding));
         }
     }
     Ok(patched)
+}
+
+/// Where the funding accumulator of the market whose metadata starts at `offset` begins in the
+/// map. The metadata layout is private to the crate, so the offset is taken from the decoded copy.
+fn funding_accumulator_start(offset: usize, metadata: &PerpAssetMetadata) -> usize {
+    offset + metadata.funding_accumulator() as *const FundingAccumulator as usize
+        - metadata.as_bytes().as_ptr() as usize
+}
+
+/// The map with `symbol`'s cumulative funding rate raised by `percent` of its mark price. Phoenix
+/// owes a position (snapshot - cumulative rate) * base lots, so every long then owes that share
+/// of its notional and every short is owed it; a negative `percent` turns the sides around.
+fn charge_funding(
+    account_pubkey: &Pubkey,
+    data: &[u8],
+    symbol: &str,
+    percent: f64,
+) -> SurfpoolResult<Vec<u8>> {
+    let index = map_entries(account_pubkey, data)?
+        .iter()
+        .position(|entry| entry.symbol.matches(symbol))
+        .ok_or_else(|| SurfpoolError::internal(format!("Phoenix lists no market {symbol}")))?;
+    let (offset, metadata) = markets_in_map(account_pubkey, data)?
+        .into_iter()
+        .nth(index)
+        .ok_or_else(|| {
+            invalid_perp_asset_map(account_pubkey, "Phoenix market metadata was not found")
+        })?;
+    let price = metadata.oracle_price().mark_price.price.ticks.as_inner() as f64
+        * metadata.static_market_params().tick_size.as_inner() as f64;
+    let shift = (price * percent / 100.0).round();
+    if shift == 0.0 || shift.abs() >= i64::MAX as f64 {
+        return Err(SurfpoolError::internal(format!(
+            "{PAYMENT_PERCENT_FIELD} {percent} moves {symbol}'s funding by {shift} quote lots per \
+             base lot; give a share of the mark price that is at least one lot and fits"
+        )));
+    }
+    let mut funding = *metadata.funding_accumulator();
+    let rate = bytemuck::cast::<_, i64>(funding.cumulative_funding_rate)
+        .checked_add(shift as i64)
+        .ok_or_else(|| {
+            SurfpoolError::internal(format!(
+                "{PAYMENT_PERCENT_FIELD} {percent} overflows {symbol}'s cumulative funding rate"
+            ))
+        })?;
+    funding.cumulative_funding_rate = bytemuck::cast(rate);
+    let start = funding_accumulator_start(offset, &metadata);
+    let mut charged = data.to_vec();
+    charged[start..start + size_of::<FundingAccumulator>()]
+        .copy_from_slice(bytemuck::bytes_of(&funding));
+    Ok(charged)
 }
 
 #[cfg(test)]
@@ -1133,9 +1405,120 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::scenarios::{
-        protocols::phoenix_eternal::v1::market::tests::perp_asset_map_account,
+        protocols::phoenix_eternal::v1::market::tests::{
+            FIRST_SPOT_METADATA_START, SPOT_SLOT_START, perp_asset_map_account,
+            perp_asset_map_with_spot_assets,
+        },
         registry::template_registry,
     };
+
+    fn funding_instruction(values: &HashMap<String, serde_json::Value>) -> Instruction {
+        let definition = instruction_definition("UpdateFundingParameters").unwrap();
+        let known: Vec<_> = definition
+            .accounts
+            .iter()
+            .map(|account| {
+                let IdlInstructionAccountItem::Single(account) = account else {
+                    panic!("funding accounts are flat")
+                };
+                (account.name.as_str(), Pubkey::new_unique())
+            })
+            .collect();
+        let args = instruction_args("UpdateFundingParameters", values, Some("TEST")).unwrap();
+        phoenix_instruction_from("UpdateFundingParameters", &known, &args).unwrap()
+    }
+
+    #[test]
+    fn legacy_funding_preserves_the_original_borsh_payload() {
+        for values in [
+            HashMap::new(),
+            HashMap::from([
+                ("fundingIntervalSeconds".into(), "3".into()),
+                ("fundingPeriodSeconds".into(), "36".into()),
+                ("maxFundingRate".into(), "-75".into()),
+            ]),
+        ] {
+            let current = funding_instruction(&values);
+            let legacy = legacy_funding_instruction(current.clone(), &values).unwrap();
+            let mut expected = instruction_definition("UpdateFundingParameters")
+                .unwrap()
+                .discriminator
+                .clone();
+            expected.extend_from_slice(&symbol_bytes("TEST"));
+            if values.is_empty() {
+                expected.extend_from_slice(&[0, 0, 0]);
+            } else {
+                for value in [3_i64, 36, -75] {
+                    expected.push(1);
+                    expected.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            assert_eq!(legacy.data, expected);
+            assert_eq!(legacy.program_id, current.program_id);
+            assert_eq!(legacy.accounts, current.accounts);
+            expected.extend_from_slice(&[0, 0, 0]);
+            assert_eq!(current.data, expected);
+        }
+    }
+
+    #[test]
+    fn legacy_funding_never_discards_requested_extensions() {
+        for field in FUNDING_EXTENSIONS {
+            for value in [serde_json::json!(0), serde_json::json!("1")] {
+                let values = HashMap::from([(field.to_string(), value)]);
+                let current = funding_instruction(&values);
+                assert!(legacy_funding_instruction(current, &values).is_none());
+            }
+            for value in [serde_json::Value::Null, serde_json::json!("")] {
+                let values = HashMap::from([(field.to_string(), value)]);
+                let current = funding_instruction(&values);
+                assert!(legacy_funding_instruction(current, &values).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn the_funding_extensions_are_the_last_fields_of_the_bundled_instruction() {
+        let definition = instruction_definition("UpdateFundingParameters").unwrap();
+        let Some(IdlTypeDefTy::Struct {
+            fields: Some(IdlDefinedFields::Named(fields)),
+        }) = defined(&definition.args[0].ty, &phoenix_idl().types)
+        else {
+            panic!("the funding argument is a struct of named fields")
+        };
+        let last = &fields[fields.len() - FUNDING_EXTENSIONS.len()..];
+        assert!(
+            last.iter()
+                .map(|field| field.name.as_str())
+                .eq(FUNDING_EXTENSIONS)
+        );
+        assert!(
+            last.iter()
+                .all(|field| matches!(field.ty, IdlType::Option(_)))
+        );
+    }
+
+    #[test]
+    fn failed_funding_formats_leave_the_original_accounts_unchanged() {
+        let (mut svm, _events, _geyser) = SurfnetSvm::default();
+        let values = HashMap::new();
+        let instruction = funding_instruction(&values);
+        let address = instruction.accounts[0].pubkey;
+        let before = Account {
+            lamports: 10,
+            data: vec![7],
+            ..Account::default()
+        };
+        svm.set_account(&address, before.clone()).unwrap();
+        let error = run_funding_instruction(&svm, instruction, &values).unwrap_err();
+        assert!(error.to_string().contains("rejected in both formats"));
+        assert_eq!(svm.inner.get_account(&address).unwrap(), Some(before));
+
+        let values = HashMap::from([("fundingDivisor".into(), "1".into())]);
+        let instruction = funding_instruction(&values);
+        let error = run_funding_instruction(&svm, instruction, &values).unwrap_err();
+        assert!(!error.to_string().contains("rejected in both formats"));
+    }
 
     #[test]
     fn a_failed_write_puts_back_the_accounts_written_before_it() {
@@ -1287,6 +1670,104 @@ pub(crate) mod tests {
         (RAISED_STALE_THRESHOLD_SLOTS, RAISED_STALE_THRESHOLD_SLOTS);
 
     #[test]
+    fn raising_the_stale_thresholds_covers_a_spot_asset_with_its_own_price() {
+        let data = perp_asset_map_with_spot_assets();
+        let raised = raise_stale_thresholds(&PHOENIX_PERP_ASSET_MAP, &data)
+            .unwrap()
+            .expect("upstream's thresholds are raised");
+
+        let jitosol = spot_asset(&PHOENIX_PERP_ASSET_MAP, &raised, "JitoSOL").unwrap();
+        let price = jitosol.metadata.oracle_price().unwrap();
+        assert_eq!(
+            (price.stale_threshold_slots(), price.ticks().as_inner()),
+            (RAISED_STALE_THRESHOLD_SLOTS, 75_000_000)
+        );
+        let threshold = FIRST_SPOT_METADATA_START + SPOT_STALE_THRESHOLD_START;
+        let changed_in_the_spot_slot: Vec<usize> = (SPOT_SLOT_START..raised.len())
+            .filter(|index| raised[*index] != data[*index])
+            .collect();
+        assert!(
+            !changed_in_the_spot_slot.is_empty()
+                && changed_in_the_spot_slot
+                    .iter()
+                    .all(|index| (threshold..threshold + 8).contains(index)),
+            "only JitoSOL's threshold changes; cbBTC has no price of its own: \
+             {changed_in_the_spot_slot:?}"
+        );
+        assert_eq!(
+            raise_stale_thresholds(&PHOENIX_PERP_ASSET_MAP, &raised).unwrap(),
+            None,
+            "raised thresholds are left alone"
+        );
+    }
+
+    #[test]
+    fn spot_collateral_arguments_fill_the_nested_update_from_flat_values() {
+        let values = HashMap::from([
+            (
+                "spotAssetIndex".to_string(),
+                serde_json::json!(0xFFFE_0000_u32),
+            ),
+            ("minMarginDiscount".to_string(), "5000".into()),
+        ]);
+        let args = instruction_args("ConfigureSpotCollateral", &values, None).unwrap();
+        let instruction = phoenix_instruction(
+            "ConfigureSpotCollateral",
+            &[
+                ("phoenixProgram", PHOENIX_PROGRAM_ID),
+                ("phoenixLogAuthority", log_authority()),
+                ("globalConfiguration", PHOENIX_GLOBAL_CONFIG),
+                ("authority", Pubkey::new_unique()),
+                ("maybePermissionAccount", Pubkey::new_unique()),
+                ("perpAssetMap", PHOENIX_PERP_ASSET_MAP),
+            ],
+            &args,
+        )
+        .unwrap();
+
+        let mut expected = instruction_definition("ConfigureSpotCollateral")
+            .unwrap()
+            .discriminator
+            .clone();
+        expected.extend_from_slice(&0xFFFE_0000_u32.to_le_bytes());
+        // The update: two balances left out, the min discount, six more options left out.
+        expected.extend_from_slice(&[0, 0, 1]);
+        expected.extend_from_slice(&5_000_u32.to_le_bytes());
+        expected.extend_from_slice(&[0; 6]);
+        // isActive, left out.
+        expected.push(0);
+        assert_eq!(instruction.data, expected);
+
+        let missing = instruction_args("ConfigureSpotCollateral", &HashMap::new(), None)
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("needs spotAssetIndex"), "{missing}");
+    }
+
+    #[test]
+    fn a_spot_price_is_a_usd_amount_or_a_change_at_the_assets_exponent() {
+        let value = |fields: &[(&str, &str)]| {
+            let values = fields
+                .iter()
+                .map(|(field, value)| (field.to_string(), serde_json::Value::from(*value)))
+                .collect();
+            spot_price_value(&values, 75.0, 6)
+        };
+        assert_eq!(value(&[("price_usd", "74.5")]).unwrap(), 74_500_000);
+        assert_eq!(value(&[("change_percent", "-50")]).unwrap(), 37_500_000);
+        assert_eq!(value(&[("change_percent", "2.5")]).unwrap(), 76_875_000);
+        for refused in [
+            &[][..],
+            &[("price_usd", "74.5"), ("change_percent", "1")],
+            &[("price_usd", "0")],
+            &[("price_usd", "abc")],
+            &[("change_percent", "-100")],
+        ] {
+            assert!(value(refused).is_err(), "{refused:?}");
+        }
+    }
+
+    #[test]
     fn raising_the_stale_thresholds_keeps_the_readings_of_every_market() {
         let account = two_market_map_account();
         assert_ne!(
@@ -1371,6 +1852,53 @@ pub(crate) mod tests {
             None,
             "timestamps before the clock stay"
         );
+    }
+
+    #[test]
+    fn a_funding_payment_moves_only_that_markets_cumulative_rate() {
+        let account = two_market_map_account();
+        let rate = |data: &[u8], symbol: &str| {
+            bytemuck::cast::<_, i64>(
+                market(data, symbol)
+                    .funding_accumulator()
+                    .cumulative_funding_rate,
+            )
+        };
+        let btc = market(&account.data, "BTC");
+        let price = btc.oracle_price().mark_price.price.ticks.as_inner() as f64
+            * btc.static_market_params().tick_size.as_inner() as f64;
+        let shift = (price * 2.5 / 100.0).round() as i64;
+        assert!(shift > 0);
+
+        let charged = charge_funding(&PHOENIX_PERP_ASSET_MAP, &account.data, "BTC", 2.5).unwrap();
+        assert_eq!(rate(&charged, "BTC"), rate(&account.data, "BTC") + shift);
+        let mut expected = *btc.funding_accumulator();
+        expected.cumulative_funding_rate = bytemuck::cast(rate(&account.data, "BTC") + shift);
+        assert_eq!(*market(&charged, "BTC").funding_accumulator(), expected);
+        assert!(
+            charged
+                .iter()
+                .zip(&account.data)
+                .filter(|(a, b)| a != b)
+                .count()
+                <= 8,
+            "only the rate's eight bytes change"
+        );
+        assert_eq!(rate(&charged, "SOL"), rate(&account.data, "SOL"));
+        assert_eq!(
+            charge_funding(&PHOENIX_PERP_ASSET_MAP, &charged, "BTC", -2.5).unwrap(),
+            account.data,
+            "the opposite payment puts the rate back"
+        );
+
+        let error = |symbol, percent| {
+            charge_funding(&PHOENIX_PERP_ASSET_MAP, &account.data, symbol, percent)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(error("BTC", 0.0).contains(PAYMENT_PERCENT_FIELD));
+        assert!(error("BTC", 1e30).contains(PAYMENT_PERCENT_FIELD));
+        assert!(error("DOGE", 1.0).contains("no market DOGE"));
     }
 
     #[test]
@@ -1696,6 +2224,34 @@ pub(crate) mod tests {
             .is_err()
         );
         assert!(phoenix_instruction("NoSuchInstruction", &[], &args).is_err());
+    }
+
+    #[test]
+    fn an_optional_account_is_sent_only_when_given() {
+        let args = serde_json::json!({
+            "params": {
+                "assetMint": QUOTE_MINT,
+                "liquidationSize": { "inner": 1 },
+                "liquidationPrice": { "inner": 1 },
+                "fillOrKill": false,
+            }
+        });
+        let without = liquidation_accounts();
+        let instruction = phoenix_instruction("LiquidateViaMarketOrder", &without, &args).unwrap();
+        assert_eq!(instruction.accounts.len(), 11);
+
+        let fee_account = Pubkey::new_unique();
+        let mut with = liquidation_accounts();
+        with.push(("liquidatorTraderAccount", fee_account));
+        let instruction = phoenix_instruction("LiquidateViaMarketOrder", &with, &args).unwrap();
+        assert_eq!(instruction.accounts.len(), 12);
+        assert_eq!(
+            (
+                instruction.accounts[11].pubkey,
+                instruction.accounts[11].is_writable
+            ),
+            (fee_account, true)
+        );
     }
 
     fn funded_svm(owner: &Pubkey) -> SurfnetSvm {

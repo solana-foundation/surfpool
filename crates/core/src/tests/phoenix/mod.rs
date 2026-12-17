@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 
 use phoenix_rise_accounts::{
-    global_config::GlobalConfig, orderbook::Orderbook, pda::derive_spline_collection_address,
-    perp_asset_map::PerpAssetMap, trader::TraderHeader,
+    global_config::GlobalConfig,
+    orderbook::Orderbook,
+    pda::derive_spline_collection_address,
+    perp_asset_map::{PerpAssetMap, SpotCollateralAsset},
+    trader::TraderHeader,
 };
 use solana_account::Account;
 use solana_clock::Clock;
@@ -21,7 +24,9 @@ use surfpool_types::DEFAULT_MAINNET_RPC_URL;
 use crate::{
     error::SurfpoolResult,
     scenarios::protocols::phoenix_eternal::v1::{
-        market::{Market, MarketContext, move_market, phoenix_markets, uncross_market},
+        market::{
+            Market, MarketContext, move_market, phoenix_markets, spot_assets, uncross_market,
+        },
         state_builder::{
             Exchange, PHOENIX_GLOBAL_CONFIG, PHOENIX_PERP_ASSET_MAP, PHOENIX_PROGRAM_ID,
             keep_markets_usable, local_account, log_authority, phoenix_instruction,
@@ -2494,8 +2499,7 @@ async fn trader_configuration_reaches_what_phoenix_reads() {
     );
 }
 
-/// Phoenix keeps a trader's position limit and its preference bits as two `u32` side by side, in the
-/// 8 bytes the published IDL's `Trader` gives to one `maxPositions: u64`.
+/// Phoenix keeps a trader's position limit and its preference bits as two `u32` side by side.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_preference_bits_phoenix_sets_sit_beside_the_position_limit() {
     let graph = phoenix_mainnet_graph().await;
@@ -2541,6 +2545,474 @@ async fn the_preference_bits_phoenix_sets_sit_beside_the_position_limit() {
             "both preferences set to {set}: the limit stays 32 and only the next four bytes change"
         );
     }
+}
+
+/// The accounts every Phoenix instruction starts with, then `more`.
+fn phoenix_accounts(more: &[(&'static str, Pubkey)]) -> Vec<(&'static str, Pubkey)> {
+    [
+        ("phoenixProgram", PHOENIX_PROGRAM_ID),
+        ("phoenixLogAuthority", log_authority()),
+        ("globalConfiguration", PHOENIX_GLOBAL_CONFIG),
+    ]
+    .into_iter()
+    .chain(more.iter().copied())
+    .collect()
+}
+
+/// The first active spot collateral asset Phoenix values at the asset's own oracle price, and the
+/// first it values at a perpetual market's.
+fn spot_assets_by_pricing(
+    locker: &SurfnetSvmLocker,
+    graph: &PhoenixMainnetGraph,
+) -> (SpotCollateralAsset, SpotCollateralAsset) {
+    let map = locker
+        .with_svm_reader(|svm| local_account(svm, &graph.perp_asset_map))
+        .unwrap();
+    let assets = spot_assets(&graph.perp_asset_map, &map.data).unwrap();
+    let first = |own_price: bool| {
+        *assets
+            .iter()
+            .find(|asset| {
+                asset.metadata.is_active() && asset.metadata.oracle_price().is_some() == own_price
+            })
+            .unwrap_or_else(|| panic!("no active spot collateral asset with own price {own_price}"))
+    };
+    (first(true), first(false))
+}
+
+/// Grows `trader`'s account for another spot collateral balance, which every first deposit of an
+/// asset needs.
+fn realloc_trader(trader: &LocalTrader) -> SurfpoolResult<Instruction> {
+    phoenix_instruction(
+        "ReallocTrader",
+        &phoenix_accounts(&[
+            ("payer", trader.wallet),
+            ("traderWallet", trader.wallet),
+            ("traderAccount", trader.account),
+            ("systemProgram", solana_sdk_ids::system_program::id()),
+        ]),
+        &serde_json::json!({}),
+    )
+}
+
+/// Brings `trader`'s balance of a spot collateral asset to `units` whole tokens as a mainnet
+/// deposit does: the tokens sit in the custody account of the trader's Phoenix wallet, and SyncSpot
+/// books them.
+async fn hold_spot(
+    locker: &SurfnetSvmLocker,
+    trader: &LocalTrader,
+    asset: &SpotCollateralAsset,
+    units: u64,
+) -> SurfpoolResult<()> {
+    let remote = Some((client(), CommitmentConfig::confirmed()));
+    let exchange = {
+        let mut svm = locker.0.write().await;
+        Exchange::load(&mut svm, &remote).await?
+    };
+    let mint = Pubkey::new_from_array(asset.metadata.mint_address());
+    let mint_account = fetch(&[mint]).await.remove(0);
+    let phoenix_wallet =
+        Pubkey::find_program_address(&[b"wallet", trader.account.as_ref()], &PHOENIX_PROGRAM_ID).0;
+    let custody = get_associated_token_address(&phoenix_wallet, &mint);
+    let mut data = vec![0; spl_token_interface::state::Account::LEN];
+    spl_token_interface::state::Account {
+        mint,
+        owner: phoenix_wallet,
+        amount: units * 10_u64.pow(asset.metadata.decimals()),
+        state: spl_token_interface::state::AccountState::Initialized,
+        ..Default::default()
+    }
+    .pack_into_slice(&mut data);
+    locker.with_svm_writer(|svm| {
+        let lamports = svm.inner.minimum_balance_for_rent_exemption(data.len());
+        let custody_account = Account {
+            lamports,
+            data,
+            owner: mint_account.owner,
+            executable: false,
+            rent_epoch: 0,
+        };
+        svm.set_account(&mint, mint_account)?;
+        svm.set_account(&custody, custody_account)
+    })?;
+    let instructions = [
+        realloc_trader(trader)?,
+        phoenix_instruction(
+            "SyncSpot",
+            &phoenix_accounts(&[
+                ("perpAssetMap", exchange.perp_asset_map),
+                ("mint", mint),
+                ("traderAccount", trader.account),
+                ("traderPhoenixWalletAta", custody),
+                ("globalTraderIndex", exchange.global_trader_index),
+                ("activeTraderBuffer", exchange.active_trader_buffer),
+            ]),
+            &serde_json::json!({}),
+        )?,
+    ];
+    let writes = locker.with_svm_reader(|svm| run_instructions(svm, &instructions))?;
+    apply(locker, writes).await;
+    Ok(())
+}
+
+/// Deposits `sol` of native SOL as collateral as a mainnet deposit does: the lamports go to the
+/// trader's account, and SyncNative books them.
+async fn deposit_native_sol(
+    locker: &SurfnetSvmLocker,
+    trader: &LocalTrader,
+    sol: u64,
+) -> SurfpoolResult<()> {
+    let remote = Some((client(), CommitmentConfig::confirmed()));
+    let exchange = {
+        let mut svm = locker.0.write().await;
+        Exchange::load(&mut svm, &remote).await?
+    };
+    let instructions = [
+        realloc_trader(trader)?,
+        solana_system_interface::instruction::transfer(
+            &trader.wallet,
+            &trader.account,
+            sol * 1_000_000_000,
+        ),
+        phoenix_instruction(
+            "SyncNative",
+            &phoenix_accounts(&[
+                ("traderAccount", trader.account),
+                ("globalTraderIndex", exchange.global_trader_index),
+                ("activeTraderBuffer", exchange.active_trader_buffer),
+            ]),
+            &serde_json::json!({}),
+        )?,
+    ];
+    let writes = locker.with_svm_reader(|svm| run_instructions(svm, &instructions))?;
+    apply(locker, writes).await;
+    Ok(())
+}
+
+/// A long SOL position for `trader` whose initial margin is about 100 USDC, sized from the margin
+/// of a first small order.
+async fn open_sol_long(
+    locker: &SurfnetSvmLocker,
+    graph: &PhoenixMainnetGraph,
+    trader: &LocalTrader,
+) {
+    let first = 100;
+    trader
+        .place_market_order(locker, "SOL", first)
+        .await
+        .unwrap();
+    let margin_per_lot = hawkeye_margin(locker, graph).initial_margin_quote_lots / first as u64;
+    let rest = 100_000_000 / margin_per_lot.max(1) - first as u64;
+    trader
+        .place_market_order(locker, "SOL", rest as i64)
+        .await
+        .unwrap();
+}
+
+/// The part of `worth`, a trader's spot collateral in quote lots, that leaves its effective
+/// collateral midway between its backstop and maintenance margins, where one keeper liquidation
+/// lands.
+fn share_left_for_a_liquidation(margin: &MarginView, worth: i64) -> f64 {
+    let target =
+        ((margin.backstop_margin_quote_lots + margin.maintenance_margin_quote_lots) / 2) as i64;
+    let share = (worth - (margin.effective_collateral_quote_lots - target)) as f64 / worth as f64;
+    assert!(
+        share > 0.0 && share < 1.0,
+        "the spot collateral alone decides the liquidation: {share} of {worth}, {margin:?}"
+    );
+    share
+}
+
+fn assert_liquidatable_for_a_keeper(margin: &MarginView, case: &str) {
+    assert!(
+        margin.is_liquidatable == 1
+            && margin.effective_collateral_quote_lots > margin.backstop_margin_quote_lots as i64,
+        "{case}: liquidatable for one keeper liquidation: {margin:?}"
+    );
+}
+
+/// Phoenix refuses the margin of a trader that holds a spot collateral asset once the asset's own
+/// price is older than its stale threshold, and nobody reports that price locally. Any Phoenix
+/// override raises the threshold, so the holder stays priced and can still trade.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spot_asset_with_its_own_price_stays_usable_as_the_clock_moves_on() {
+    let mut graph = phoenix_mainnet_graph().await;
+    let locker = phoenix_surfnet(&graph).await;
+    let trader = LocalTrader::create(&locker, 1_000).await.unwrap();
+    graph.trader = trader.account;
+    let (asset, _) = spot_assets_by_pricing(&locker, &graph);
+    let symbol = asset.symbol.as_str();
+    let usdc_only = hawkeye_margin(&locker, &graph).effective_collateral_quote_lots;
+    hold_spot(&locker, &trader, &asset, 5).await.unwrap();
+    let held = hawkeye_margin(&locker, &graph).effective_collateral_quote_lots;
+    assert!(
+        held > usdc_only,
+        "{symbol} counts as collateral: {usdc_only} -> {held}"
+    );
+
+    let stale_after = asset
+        .metadata
+        .oracle_price()
+        .unwrap()
+        .stale_threshold_slots();
+    advance_slots(&locker, &graph, stale_after + 100);
+    let refused = try_hawkeye_margin(&locker, &graph)
+        .expect_err("with no Phoenix scenario played, the aged spot price is refused");
+    // Hawkeye's OracleSpotPriceUnavailable.
+    assert!(refused.contains("Custom(12294)"), "{refused}");
+
+    // Any Phoenix override keeps the markets usable; this one leaves the asset's discounts as they
+    // are.
+    advance_slots(&locker, &graph, 0);
+    let discount = asset.metadata.min_margin_discount().as_inner().to_string();
+    let max_discount = asset.metadata.max_margin_discount().as_inner().to_string();
+    play(
+        &locker,
+        graph.clock.slot,
+        vec![phoenix_override(
+            "phoenix-spot-collateral",
+            graph.perp_asset_map,
+            &[
+                ("asset", symbol),
+                ("minMarginDiscount", &discount),
+                ("maxMarginDiscount", &max_discount),
+            ],
+        )],
+    )
+    .await;
+    advance_slots(&locker, &graph, 1_000_000);
+    assert_eq!(
+        hawkeye_margin(&locker, &graph).effective_collateral_quote_lots,
+        held,
+        "{symbol} is priced as when the scenario was played"
+    );
+    trader.place_market_order(&locker, "SOL", 1).await.unwrap();
+}
+
+/// `phoenix-spot-price` moves the oracle price of a spot collateral asset that has its own, and
+/// with it what a holder's balance is worth as collateral. A drop leaves a holder with a position
+/// liquidatable, and a keeper liquidates it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_spot_price_drop_leaves_a_holder_liquidatable_for_a_keeper() {
+    let mut graph = phoenix_mainnet_graph().await;
+    let locker = phoenix_surfnet(&graph).await;
+    let trader = LocalTrader::create(&locker, 10).await.unwrap();
+    graph.trader = trader.account;
+    let (asset, perp_priced) = spot_assets_by_pricing(&locker, &graph);
+    let symbol = asset.symbol.as_str();
+    let effective = || hawkeye_margin(&locker, &graph).effective_collateral_quote_lots;
+    let usdc_only = effective();
+    hold_spot(&locker, &trader, &asset, 5).await.unwrap();
+    let worth = effective() - usdc_only;
+    let price = |values: &[(&str, &str)]| {
+        let values = [&[("asset", symbol)], values].concat();
+        phoenix_override("phoenix-spot-price", graph.perp_asset_map, &values)
+    };
+
+    play(
+        &locker,
+        graph.clock.slot,
+        vec![price(&[("change_percent", "-50")])],
+    )
+    .await;
+    let halved = effective() - usdc_only;
+    // The halved price rounds to a millionth of a USD, at most 2.5 quote lots on 5 tokens.
+    assert!(
+        (halved * 2 - worth).abs() <= 5,
+        "{symbol}: {worth} -> {halved}"
+    );
+
+    // 5 tokens at 100 USD, less the asset's margin discount, in quote lots of a millionth of a USDC.
+    let kept = 10_000 - i64::from(asset.metadata.min_margin_discount().as_inner());
+    play(
+        &locker,
+        graph.clock.slot,
+        vec![price(&[("price_usd", "100")])],
+    )
+    .await;
+    let worth = effective() - usdc_only;
+    assert_eq!(
+        worth,
+        5 * 100_000_000 * kept / 10_000,
+        "{symbol} at 100 USD"
+    );
+
+    let refused = configure(
+        &locker,
+        "phoenix-spot-price",
+        graph.perp_asset_map,
+        &[
+            ("asset", perp_priced.symbol.as_str().to_string()),
+            ("change_percent", "-5".to_string()),
+        ],
+    )
+    .await
+    .expect_err("an asset valued at a perpetual market's price has no price of its own");
+    assert!(refused.contains("phoenix-oracle-price"), "{refused}");
+
+    open_sol_long(&locker, &graph, &trader).await;
+    let healthy = hawkeye_margin(&locker, &graph);
+    assert_eq!(healthy.is_liquidatable, 0, "{healthy:?}");
+    let drop = (share_left_for_a_liquidation(&healthy, worth) - 1.0) * 100.0;
+    play(
+        &locker,
+        graph.clock.slot,
+        vec![price(&[("change_percent", &format!("{drop:.4}"))])],
+    )
+    .await;
+    assert_liquidatable_for_a_keeper(&hawkeye_margin(&locker, &graph), symbol);
+    liquidate_position(&locker, trader.account, "SOL", symbol).await;
+}
+
+/// `phoenix-spot-collateral` sets the discount Phoenix takes off a spot balance, of an SPL asset or
+/// of native SOL, when it counts it as margin. A higher discount leaves a holder with a position
+/// liquidatable, and a keeper liquidates it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_higher_spot_discount_leaves_a_holder_liquidatable_for_a_keeper() {
+    let mut graph = phoenix_mainnet_graph().await;
+    let locker = phoenix_surfnet(&graph).await;
+    let (asset, _) = spot_assets_by_pricing(&locker, &graph);
+    let native_sol = {
+        let config = locker
+            .with_svm_reader(|svm| local_account(svm, &PHOENIX_GLOBAL_CONFIG))
+            .unwrap();
+        *GlobalConfig::try_from_account_bytes(&config.data)
+            .unwrap()
+            .native_sol_spot_metadata()
+    };
+    let cases = [
+        (asset.symbol.as_str().to_string(), asset.metadata),
+        ("SOL".to_string(), native_sol),
+    ];
+    for (symbol, metadata) in cases {
+        let trader = LocalTrader::create(&locker, 10).await.unwrap();
+        graph.trader = trader.account;
+        let effective = || hawkeye_margin(&locker, &graph).effective_collateral_quote_lots;
+        let usdc_only = effective();
+        if symbol == "SOL" {
+            deposit_native_sol(&locker, &trader, 5).await.unwrap();
+        } else {
+            hold_spot(&locker, &trader, &asset, 5).await.unwrap();
+        }
+        let worth = effective() - usdc_only;
+        let kept = 10_000 - i64::from(metadata.min_margin_discount().as_inner());
+        let discount = |bps: i64| {
+            let bps = bps.to_string();
+            phoenix_override(
+                "phoenix-spot-collateral",
+                graph.perp_asset_map,
+                &[
+                    ("asset", symbol.as_str()),
+                    ("minMarginDiscount", bps.as_str()),
+                    ("maxMarginDiscount", bps.as_str()),
+                ],
+            )
+        };
+
+        play(&locker, graph.clock.slot, vec![discount(5_000)]).await;
+        let halved = effective() - usdc_only;
+        assert!(
+            (halved * kept - worth * 5_000).abs() <= kept,
+            "{symbol} at a 50% discount: {worth} -> {halved}"
+        );
+        play(&locker, graph.clock.slot, vec![discount(10_000 - kept)]).await;
+        assert_eq!(
+            effective() - usdc_only,
+            worth,
+            "{symbol} back at its discount"
+        );
+        let above_the_max = [
+            ("asset", symbol.clone()),
+            ("minMarginDiscount", "10000".to_string()),
+        ];
+        let refused = configure(
+            &locker,
+            "phoenix-spot-collateral",
+            graph.perp_asset_map,
+            &above_the_max,
+        )
+        .await
+        .expect_err("a min discount above the max is refused");
+        assert!(
+            refused.contains("minimum margin discount exceeds maximum margin discount"),
+            "{symbol}: {refused}"
+        );
+
+        open_sol_long(&locker, &graph, &trader).await;
+        let healthy = hawkeye_margin(&locker, &graph);
+        assert_eq!(healthy.is_liquidatable, 0, "{symbol}: {healthy:?}");
+        let raised = 10_000 - (kept as f64 * share_left_for_a_liquidation(&healthy, worth)) as i64;
+        play(&locker, graph.clock.slot, vec![discount(raised)]).await;
+        assert_liquidatable_for_a_keeper(&hawkeye_margin(&locker, &graph), &symbol);
+        liquidate_position(&locker, trader.account, "SOL", &symbol).await;
+    }
+}
+
+/// A funding payment on a trader's biggest market moves its unsettled funding by the payment on
+/// its position at once, with no price change, and a larger one leaves it liquidatable for a
+/// keeper.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_funding_payment_leaves_a_trader_liquidatable_for_a_keeper() {
+    let remote = Some((client(), CommitmentConfig::confirmed()));
+    let (locker, graph) = phoenix_behavior_locker().await;
+    let trader = graph.trader;
+    play(&locker, graph.clock.slot, vec![cancel_orders(trader, None)]).await;
+    let slot = advance_slots(&locker, &graph, 1);
+    let (symbol, lots) = held_positions(&locker, &remote, &trader)
+        .await
+        .into_iter()
+        .max_by_key(|(_, lots)| lots.unsigned_abs())
+        .unwrap();
+    let map = locker.with_svm_reader(|svm| local_account(svm, &graph.perp_asset_map));
+    let market = phoenix_markets(graph.perp_asset_map, &map.unwrap())
+        .unwrap()
+        .into_iter()
+        .find(|market| market.symbol == symbol)
+        .unwrap();
+    let price = market.mark_ticks as f64 * market.tick_size as f64;
+    let side = lots.signum() as f64;
+    let pay = |percent: f64| {
+        phoenix_override(
+            "phoenix-market-funding-payment",
+            graph.perp_asset_map,
+            &[
+                ("symbol", symbol.as_str()),
+                ("payment_percent", (side * percent).to_string().as_str()),
+            ],
+        )
+    };
+
+    let before = hawkeye_margin(&locker, &graph);
+    play(&locker, slot, vec![pay(1.0)]).await;
+    let charged = hawkeye_margin(&locker, &graph);
+    let owed = (price / 100.0).round() as i64 * lots.abs();
+    assert_eq!(
+        (
+            charged.unsettled_funding_quote_lots - before.unsettled_funding_quote_lots,
+            charged.effective_collateral_quote_lots - before.effective_collateral_quote_lots,
+        ),
+        (-owed, -owed),
+        "{trader}: 1% of the {symbol} mark on {lots} lots"
+    );
+
+    let target =
+        ((charged.backstop_margin_quote_lots + charged.maintenance_margin_quote_lots) / 2) as i64;
+    let rest = charged.effective_collateral_quote_lots - target;
+    assert!(
+        rest > 0,
+        "{trader}: above its maintenance margin: {charged:?}"
+    );
+    play(
+        &locker,
+        slot,
+        vec![pay(rest as f64 / (price * lots.abs() as f64) * 100.0)],
+    )
+    .await;
+    assert_liquidatable_for_a_keeper(
+        &hawkeye_margin(&locker, &graph),
+        &format!("{trader} after a funding payment on {symbol}"),
+    );
+    liquidate_position(&locker, trader, &symbol, &trader.to_string()).await;
 }
 
 /// A scenario script reacts to what a block did: here it reads a taker's position each slot and
