@@ -3592,6 +3592,81 @@
           },
           {
             "name": "LendReferralRedeemToFToken"
+          },
+          {
+            "name": "RiseBuy"
+          },
+          {
+            "name": "RiseSell"
+          },
+          {
+            "name": "RiseLaunchBuy"
+          },
+          {
+            "name": "RiseLaunchSell"
+          },
+          {
+            "name": "SendfunLaunchpad",
+            "fields": [
+              {
+                "name": "is_buy",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "SendfunDex",
+            "fields": [
+              {
+                "name": "is_buy",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouterToken",
+            "fields": [
+              {
+                "name": "router_id",
+                "type": "u32"
+              },
+              {
+                "name": "generation",
+                "type": "u32"
+              },
+              {
+                "name": "minted",
+                "type": "u64"
+              },
+              {
+                "name": "ttl",
+                "type": "u16"
+              },
+              {
+                "name": "nonce",
+                "type": "u64"
+              },
+              {
+                "name": "flags",
+                "type": "u8"
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ZeroFiSwapV4"
           }
         ]
       }
@@ -3917,6 +3992,60 @@
                 }
               }
             ]
+          },
+          {
+            "name": "ScorchV2",
+            "fields": [
+              {
+                "name": "swap_id",
+                "type": "u128"
+              }
+            ]
+          },
+          {
+            "name": "HumidiFiRouterToken",
+            "fields": [
+              {
+                "name": "router_id",
+                "type": "u32"
+              },
+              {
+                "name": "generation",
+                "type": "u32"
+              },
+              {
+                "name": "minted",
+                "type": "u64"
+              },
+              {
+                "name": "ttl",
+                "type": "u16"
+              },
+              {
+                "name": "nonce",
+                "type": "u64"
+              },
+              {
+                "name": "flags",
+                "type": "u8"
+              },
+              {
+                "name": "token",
+                "type": {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                }
+              },
+              {
+                "name": "is_base_to_quote",
+                "type": "bool"
+              }
+            ]
+          },
+          {
+            "name": "ZeroFiSwapV4"
           }
         ]
       }
@@ -4002,8 +4131,7 @@
       "name": "SwapEventV2",
       "docs": [
         "Changing these fields breaks downstream IDL users and Ultra, which parses",
-        "this event by hardcoded byte offset. Ship the matching `parseSwapEvents`",
-        "change in jup-ag/swap-api first."
+        "this event by hardcoded byte offset."
       ],
       "type": {
         "kind": "struct",
@@ -4135,6 +4263,22 @@
           {
             "name": "error_code",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "HopSlippage",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "quoted_out_amount",
+            "type": "u64"
+          },
+          {
+            "name": "slippage_bps",
+            "type": "u16"
           }
         ]
       }
