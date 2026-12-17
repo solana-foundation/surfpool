@@ -962,12 +962,12 @@ templates:
         // + Raydium CPMM (2) + Meteora (DLMM 1, DAMM v2 2)
         // + Kamino (Lend 17, Scope 3, Farms 5, Swap 2, Vault 5, Liquidity 4 = 36)
         // + Whirlpool (2) + SPL Token (2) + Pump (2) + PumpSwap (3) + GoonFi (4) + HumidiFi (3)
-        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (19) + OpenBook v2 (2)
-        // + PancakeSwap CLMM (2) = 97
+        // + SolFi (4) + BisonFi (3) + Phoenix Eternal (22) + OpenBook v2 (2)
+        // + PancakeSwap CLMM (2) = 100
         assert_eq!(
             registry.count(),
-            97,
-            "Registry should load 97 templates total"
+            100,
+            "Registry should load 100 templates total"
         );
 
         assert!(registry.contains("pyth-price-feed-v2"));
@@ -1718,8 +1718,8 @@ templates: []
         let phoenix_templates = registry.by_protocol("Phoenix Eternal");
         assert_eq!(
             phoenix_templates.len(),
-            19,
-            "Should have 19 Phoenix Eternal templates"
+            22,
+            "Should have 22 Phoenix Eternal templates"
         );
 
         let openbook_templates = registry.by_protocol("OpenBook");

@@ -1,8 +1,9 @@
 # Phoenix Eternal
 
-Surfpool bundles the Phoenix Eternal IDL and 19 override templates, so a scenario can put
+Surfpool bundles the Phoenix Eternal IDL and 22 override templates, so a scenario can put
 Phoenix perpetuals into the state your code needs to see: a market moved to a new price, traders
-set a planned distance from liquidation, a paused market, throttled withdrawals. The templates only
+set a planned distance from liquidation, a paused market, throttled withdrawals, spot collateral
+at a new price or discount. The templates only
 prepare state. Liquidations and trades are sent by your own code.
 
 Every field's meaning and units are on the template itself, visible in Studio and through
@@ -30,9 +31,21 @@ write fails, the accounts written before it are put back. That holds for one tem
 templates of a scenario run one after another in their slot and are not one unit: a refused
 template is skipped and the ones before it stay applied.
 
-The collateral, stop-loss and permission templates patch one field of one account. The maintenance
-described under "Keeping markets usable" also patches the PerpAssetMap and the spline collections
-directly.
+The trader collateral, funding payment, stop-loss and permission templates patch one field of one
+account. The maintenance described under "Keeping markets usable" also patches the PerpAssetMap
+and the spline collections directly.
+
+`phoenix-market-funding` sends `UpdateFundingParameters` with the clamp and divisor fields. A
+snapshot can hold a Phoenix program from before those fields, which refuses that instruction. When
+the override sets none of the three, the template then sends the instruction once more without
+them, on a fresh copy of the local VM. An override that sets one of them, zero included, is not
+sent again, and a refusal of both forms reports both reasons.
+
+Those settings act only on funding still to accrue. `phoenix-market-funding-payment` charges
+funding at once: Phoenix owes a position its size times the gap between its funding snapshot and
+the market's cumulative funding rate, so the template raises that rate by a share of the mark
+price. Every open long then owes that share of its notional as unsettled funding and every short
+is owed it.
 
 ## Terms
 
@@ -46,7 +59,7 @@ directly.
 | Resting order        | A limit order waiting in a market's book. Resting orders hold margin and keep their trader hot, and a keeper cannot liquidate a trader while any of them add risk.                                                            |
 | Crossed book         | Resting orders left on the wrong side of the makers' quotes after a move, such as bids above the new ask. Phoenix's uncross crank matches them, and anyone can send it.                                                       |
 | Hawkeye              | A Phoenix program that returns margin and risk views, such as `view_margin`.                                                                                                                                                  |
-| Effective collateral | What Phoenix measures margin against: USDC collateral, plus the discounted value of SOL collateral and unrealized gains, minus unrealized losses, plus unsettled funding.                                                     |
+| Effective collateral | What Phoenix measures margin against: USDC collateral, plus the discounted value of spot collateral and unrealized gains, minus unrealized losses, plus unsettled funding.                                                    |
 | Ticks                | Phoenix's price unit. USD per base unit = `markTicks * tickSize * 10^(baseLotDecimals - 6)`, all three from `list_phoenix_markets`.                                                                                           |
 | Quote lots           | Units of Phoenix USDC (mint `PhUsd11YkbjSaWjFncfAAmatntsjx3MgDR9B6g1ks3A`), which has 6 decimals. `1000000` is 1 USDC.                                                                                                        |
 
@@ -97,29 +110,35 @@ with `includeOwnedAccounts: true`) or restart the surfnet, and play again.
 
 ## Templates
 
-| Template                              | What it does                                                                                           | Signer accounts              |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `phoenix-market-move`                 | Moves a market's oracle readings and its makers' splines to a price; crossed orders stay crossed.      | oracle keys, makers          |
-| `phoenix-market-uncross`              | Matches the resting orders a move left crossed with Phoenix's uncross crank, which anyone can send.    | none, a permissionless crank |
-| `phoenix-oracle-price`                | Moves only a market's oracle readings, in ticks or by a percentage; the book and makers stay.          | oracle keys                  |
-| `phoenix-trader-cancel-orders`        | Cancels a trader's resting orders on every market, taking it out of the index, or on chosen ones.      | trader                       |
-| `phoenix-trader-collateral`           | Brings a trader's effective collateral to a USDC amount, its distance from liquidation.                | field write                  |
-| `phoenix-market-risk-factors`         | Maintenance, backstop and high-risk factors.                                                           | risk authority               |
-| `phoenix-market-cancel-risk-factor`   | The resting-order factor, the ceiling for the maintenance factor.                                      | risk authority               |
-| `phoenix-market-max-liquidation-size` | The most base lots one liquidation may close.                                                          | risk authority               |
-| `phoenix-market-open-interest-cap`    | The most open interest the market accepts.                                                             | risk authority               |
-| `phoenix-market-funding`              | Funding interval, period, maximum rate, clamp band and divisor.                                        | market authority             |
-| `phoenix-market-fees`                 | Default taker and maker fees.                                                                          | market authority             |
-| `phoenix-market-status`               | Active, PostOnly, Paused or Closed.                                                                    | market authority             |
-| `phoenix-exchange-status`             | The exchange-wide active, gated and maintenance flags.                                                 | root authority               |
-| `phoenix-withdraw-limits`             | The withdrawal budget and its refill per slot.                                                         | root authority               |
-| `phoenix-withdraw-parameters`         | Deposit cooldown and withdrawal and queueing fees.                                                     | risk authority               |
-| `phoenix-trader-fees`                 | A trader's fee override multipliers.                                                                   | market authority             |
-| `phoenix-trader-capabilities`         | Allows or blocks a trader's orders, risk-increasing trades, deposits and withdrawals.                  | risk authority               |
-| `phoenix-stop-loss-trigger`           | Edits the two legs of a StopLosses account placed with `PlaceStopLoss`.                                | IDL write                    |
-| `phoenix-permission-limits`           | A delegated permission's expiry and remaining actions.                                                 | IDL write                    |
+| Template                              | What it does                                                                                        | Signer accounts              |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `phoenix-market-move`                 | Moves a market's oracle readings and its makers' splines to a price; crossed orders stay crossed.   | oracle keys, makers          |
+| `phoenix-market-uncross`              | Matches the resting orders a move left crossed with Phoenix's uncross crank, which anyone can send. | none, a permissionless crank |
+| `phoenix-oracle-price`                | Moves only a market's oracle readings, in ticks or by a percentage; the book and makers stay.       | oracle keys                  |
+| `phoenix-trader-cancel-orders`        | Cancels a trader's resting orders on every market, taking it out of the index, or on chosen ones.   | trader                       |
+| `phoenix-trader-collateral`           | Brings a trader's effective collateral to a USDC amount, its distance from liquidation.             | field write                  |
+| `phoenix-market-risk-factors`         | Maintenance, backstop and high-risk factors.                                                        | risk authority               |
+| `phoenix-market-cancel-risk-factor`   | The resting-order factor, the ceiling for the maintenance factor.                                   | risk authority               |
+| `phoenix-market-max-liquidation-size` | The most base lots one liquidation may close.                                                       | risk authority               |
+| `phoenix-market-open-interest-cap`    | The most open interest the market accepts.                                                          | risk authority               |
+| `phoenix-market-funding`              | Funding interval, period, maximum rate, clamp band and divisor.                                     | market authority             |
+| `phoenix-market-funding-payment`      | Charges every long, or every short, a share of the mark price as funding at once.                   | field write                  |
+| `phoenix-market-fees`                 | Default taker and maker fees.                                                                       | market authority             |
+| `phoenix-market-status`               | Active, PostOnly, Paused or Closed.                                                                 | market authority             |
+| `phoenix-exchange-status`             | The exchange-wide active, gated and maintenance flags.                                              | root authority               |
+| `phoenix-withdraw-limits`             | The withdrawal budget and its refill per slot.                                                      | root authority               |
+| `phoenix-withdraw-parameters`         | Deposit cooldown and withdrawal and queueing fees.                                                  | risk authority               |
+| `phoenix-spot-price`                  | Sets the oracle price of a spot collateral asset that has its own, in USD or by a percentage.       | price reporter               |
+| `phoenix-spot-collateral`             | The margin discount of native SOL or of one SPL spot collateral asset.                              | risk authority               |
+| `phoenix-trader-fees`                 | A trader's fee override multipliers.                                                                | market authority             |
+| `phoenix-trader-capabilities`         | Allows or blocks a trader's orders, risk-increasing trades, deposits and withdrawals.               | risk authority               |
+| `phoenix-stop-loss-trigger`           | Edits the two legs of a StopLosses account placed with `PlaceStopLoss`.                             | IDL write                    |
+| `phoenix-permission-limits`           | A delegated permission's expiry and remaining actions.                                              | IDL write                    |
 
-These templates cover Phoenix's perpetual markets. Templates for spot trading are planned.
+Phoenix counts some SPL tokens and native SOL as margin next to USDC. It values most of them at
+the mark of a perpetual market, so `phoenix-oracle-price` on that market moves them. A few, such as
+JitoSOL, have a price of their own, which `phoenix-spot-price` moves. A wrong asset symbol is
+refused with the symbols Phoenix registers.
 
 ## Recipes
 
@@ -181,7 +200,9 @@ check the trader with the tool again after Play.
 Oracle updates keep each market's readings fresh on mainnet, and Phoenix refuses a market whose
 readings are older than its stale threshold. Nothing updates them in the local VM, so every
 Phoenix override also raises every market's stale thresholds in the local PerpAssetMap. Prices
-stay as they were.
+stay as they were. The same holds for a spot collateral asset with its own price: Phoenix refuses
+the margin of every holder once that price is older than its threshold (600 slots on mainnet), so
+the override raises that threshold too.
 
 This maintenance runs before template validation, including for the two generic IDL templates,
 and writes the map only when its data changes. A refused template can therefore leave these
@@ -230,25 +251,19 @@ while the surfnet's clock runs, so a keeper finds the same quotes long after Pla
 
 ## Troubleshooting
 
-| Warning or error                                              | Meaning                                                                                                                           |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Warning or error                                              | Meaning                                                                                                                               |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `Account ... not found in SVM for override ...`               | The override's own account is not in the local VM. Load it with the listing tools, or set `fetchBeforeUse: true` on a standalone one. |
-| `... accounts are missing locally and there is no datasource` | The template needs Phoenix accounts that are not in the local VM, and surfnet has no upstream datasource to fetch them from.      |
-| `... is offline and missing locally`                          | The account is marked offline, so surfnet will not fetch it.                                                                      |
-| `instruction N failed: ... logs: [...]`                       | Phoenix refused the template's instruction; the logs carry its reason, such as a factor out of range.                             |
-| `... is in Phoenix's active trader index and ...`             | `phoenix-trader-cancel-orders` canceled the trader's orders and Phoenix still lists it, or it has none to cancel.                 |
-| `... quotes splines on ... markets; ...`                      | The trader is a spline market maker, which `phoenix-trader-collateral` does not support.                                         |
-| `... is below its high-risk margin ...`                       | The collateral target is below the trader's high-risk margin; a liquidation can leave it underwater and fail.                    |
-| `the ... book stayed crossed after ... uncross cranks`        | `phoenix-market-uncross` left the book crossed after its cranks. Try a smaller move.                                              |
-| `InvalidAccountData` before any program log                   | The order book and the trader index were copied from mainnet at different moments; see the known limitation.                      |
-| `Mark price of market N is unavailable or stale`              | No Phoenix scenario was played on this surfnet, so the oracle readings aged past the stale thresholds. Play any Phoenix scenario. |
-
-## The bundled IDL
-
-The `Trader` type in the IDL Phoenix publishes has one field `maxPositions: u64`. The program keeps
-two `u32` values in those 8 bytes: the position limit, then the trader's preference bits. The
-bundled `Trader` has them as `maxPositions: u32` and `traderPreferenceBits: u32`, so a write of one
-leaves the other.
+| `... accounts are missing locally and there is no datasource` | The template needs Phoenix accounts that are not in the local VM, and surfnet has no upstream datasource to fetch them from.          |
+| `... is offline and missing locally`                          | The account is marked offline, so surfnet will not fetch it.                                                                          |
+| `instruction N failed: ... logs: [...]`                       | Phoenix refused the template's instruction; the logs carry its reason, such as a factor out of range.                                 |
+| `funding instruction rejected in both formats; ...`           | Phoenix refused `phoenix-market-funding` with and without the clamp and divisor fields; the reason is the one after `current:`.       |
+| `... is in Phoenix's active trader index and ...`             | `phoenix-trader-cancel-orders` canceled the trader's orders and Phoenix still lists it, or it has none to cancel.                     |
+| `... quotes splines on ... markets; ...`                      | The trader is a spline market maker, which `phoenix-trader-collateral` does not support.                                              |
+| `... is below its high-risk margin ...`                       | The collateral target is below the trader's high-risk margin; a liquidation can leave it underwater and fail.                         |
+| `the ... book stayed crossed after ... uncross cranks`        | `phoenix-market-uncross` left the book crossed after its cranks. Try a smaller move.                                                  |
+| `InvalidAccountData` before any program log                   | The order book and the trader index were copied from mainnet at different moments; see the known limitation.                          |
+| `Mark price of market N is unavailable or stale`              | No Phoenix scenario was played on this surfnet, so the oracle readings aged past the stale thresholds. Play any Phoenix scenario.     |
 
 ## Tests against mainnet
 
