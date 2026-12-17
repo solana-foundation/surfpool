@@ -12,10 +12,30 @@ use tar::Archive;
 
 use crate::cli::UpdateCommand;
 
+const RELEASES_API_URL: &str = "https://api.github.com/repos/solana-foundation/surfpool/releases";
+
 #[derive(Deserialize, Debug)]
-struct LatestRelease {
+struct Release {
     tag_name: String,
+    /// Release title. The rolling `edge` release is titled `Edge <version>`.
+    #[serde(default)]
+    name: Option<String>,
     assets: Vec<Asset>,
+}
+
+impl Release {
+    /// Returns the surfpool version this release ships, read from the tag
+    /// (`v1.2.3`) or, for tags that are not versions such as `edge`, from an
+    /// `Edge <version>` title. Returns `None` when neither holds a version.
+    fn version(&self) -> Option<Version> {
+        if let Ok(version) = Version::parse(self.tag_name.trim_start_matches('v')) {
+            return Some(version);
+        }
+        self.name
+            .as_deref()
+            .and_then(|name| name.strip_prefix("Edge "))
+            .and_then(|version| Version::parse(version.trim()).ok())
+    }
 }
 
 #[derive(Deserialize, Debug)]
@@ -30,52 +50,82 @@ struct Asset {
 
 pub async fn handle_update_command(cmd: UpdateCommand) -> Result<(), String> {
     let client = reqwest::Client::new();
-    let release_url = match &cmd.version {
-        Some(version) => format!(
-            "https://api.github.com/repos/solana-foundation/surfpool/releases/tags/v{}",
-            version
-        ),
-        None => {
-            "https://api.github.com/repos/solana-foundation/surfpool/releases/latest".to_string()
-        }
+    let requested_tag = match (&cmd.version, cmd.edge) {
+        (_, true) => Some("edge".to_string()),
+        (Some(version), false) => Some(format!("v{}", version.trim_start_matches('v'))),
+        (None, false) => None,
     };
-    let latest_version: LatestRelease = client
+    let release_url = match &requested_tag {
+        Some(tag) => format!("{RELEASES_API_URL}/tags/{tag}"),
+        None => format!("{RELEASES_API_URL}/latest"),
+    };
+    let response = client
         .get(release_url)
         .header(reqwest::header::USER_AGENT, "surfpool-cli")
         .send()
         .await
+        .map_err(|e| e.to_string())?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Err(match &requested_tag {
+            Some(tag) => format!(
+                "No release found for tag '{tag}'; see https://github.com/solana-foundation/surfpool/releases for available releases"
+            ),
+            None => "No latest release found".to_string(),
+        });
+    }
+    let release: Release = response
+        .error_for_status()
         .map_err(|e| e.to_string())?
-        .json::<LatestRelease>()
+        .json::<Release>()
         .await
         .map_err(|e| e.to_string())?;
-    let latest_tag_name = latest_version.tag_name.trim_start_matches('v');
+
     let current_version: &str = env!("CARGO_PKG_VERSION");
     let current_semver = Version::parse(current_version)
         .map_err(|e| format!("Failed to parse current version: {e}"))?;
-    let target_semver = Version::parse(latest_tag_name)
-        .map_err(|e| format!("Failed to parse target version: {e}"))?;
+    let target_semver = release.version();
+    if requested_tag.is_none() && target_semver.is_none() {
+        return Err(format!(
+            "Failed to parse target version from release tag '{}'",
+            release.tag_name
+        ));
+    }
+    let target_label = target_semver
+        .as_ref()
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| release.tag_name.clone());
+
+    if let Some(target) = &target_semver {
+        // An explicitly requested release may be older than the current one;
+        // only the default "latest" update refuses to downgrade.
+        let already_current = if requested_tag.is_some() {
+            current_semver == *target
+        } else {
+            current_semver >= *target
+        };
+        if already_current {
+            let qualifier = if requested_tag.is_some() {
+                ""
+            } else {
+                "the latest "
+            };
+            println!("Already on {qualifier}version {current_semver}");
+            return Ok(());
+        }
+    }
+
     let users_asset = get_asset_name()?;
-    let asset = latest_version
+    let asset = release
         .assets
         .iter()
         .find(|a| a.name == users_asset)
         .ok_or_else(|| {
             format!(
-                "No asset name found matching the user's platform: {}",
-                users_asset
+                "Release {} has no asset for this platform: {}",
+                release.tag_name, users_asset
             )
         })?;
     let browser_download_url = asset.browser_download_url.as_str();
-
-    if current_semver == target_semver {
-        println!("Already on the latest version {}", current_semver);
-        return Ok(());
-    }
-
-    if cmd.version.is_none() && current_semver > target_semver {
-        println!("Already on the latest version {}", current_semver);
-        return Ok(());
-    }
 
     let expected_digest: Option<[u8; 32]> = match &asset.digest {
         None => {
@@ -102,7 +152,7 @@ pub async fn handle_update_command(cmd: UpdateCommand) -> Result<(), String> {
         let confirm = Confirm::with_theme(&theme)
             .with_prompt(format!(
                 "Update surfpool from {} to {}",
-                current_version, latest_tag_name
+                current_version, target_label
             ))
             .default(true)
             .interact()
@@ -176,7 +226,7 @@ pub async fn handle_update_command(cmd: UpdateCommand) -> Result<(), String> {
     remove_file(&temp).ok();
     println!(
         "Surfpool updated from {} to {}",
-        current_version, latest_tag_name
+        current_version, target_label
     );
     Ok(())
 }
@@ -243,6 +293,28 @@ mod tests {
     fn parse_sha256_digest_rejects_non_hex() {
         let err = parse_sha256_digest("sha256:zzzz").unwrap_err();
         assert!(err.contains("invalid hex"), "{err}");
+    }
+
+    fn release(tag_name: &str, name: Option<&str>) -> Release {
+        Release {
+            tag_name: tag_name.to_string(),
+            name: name.map(str::to_string),
+            assets: vec![],
+        }
+    }
+
+    #[test]
+    fn release_version_reads_edge_version_from_title() {
+        let edge = release("edge", Some("Edge 1.9.1-edge.771"));
+        assert_eq!(
+            edge.version(),
+            Some(Version::parse("1.9.1-edge.771").unwrap())
+        );
+    }
+
+    #[test]
+    fn release_version_is_none_for_unversioned_tag() {
+        assert_eq!(release("nightly", Some("Nightly build")).version(), None);
     }
 
     #[test]
