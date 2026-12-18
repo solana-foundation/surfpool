@@ -937,6 +937,9 @@ pub struct UpdateCommand {
     /// To update to a specific version instead of the latest
     #[arg(long = "version", short = 'v')]
     pub version: Option<String>,
+    /// Update to the latest edge build, published from every commit to main
+    #[arg(long = "edge", conflicts_with = "version")]
+    pub edge: bool,
 }
 
 impl ExecuteRunbook {

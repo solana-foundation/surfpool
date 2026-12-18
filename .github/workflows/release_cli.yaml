@@ -358,12 +358,14 @@ jobs:
           Docker: \`docker pull surfpool/surfpool:edge\`
           NOTES_EOF
           )
+          # `surfpool update --edge` reads the installed version from the title,
+          # so retitle only after every asset for this build is uploaded.
           if gh release view edge >/dev/null 2>&1; then
+            gh release upload edge surfpool-*.tar.gz --clobber
             gh release edit edge --prerelease --latest=false --title "Edge $VERSION" --notes "$NOTES"
           else
-            gh release create edge --prerelease --latest=false --verify-tag --title "Edge $VERSION" --notes "$NOTES"
+            gh release create edge --prerelease --latest=false --verify-tag --title "Edge $VERSION" --notes "$NOTES" surfpool-*.tar.gz
           fi
-          gh release upload edge surfpool-*.tar.gz --clobber
 
   image_edge:
     name: Edge Docker Image
