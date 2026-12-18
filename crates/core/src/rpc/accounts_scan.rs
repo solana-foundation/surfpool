@@ -4,8 +4,8 @@ use jsonrpc_core::{BoxFuture, Result};
 use jsonrpc_derive::rpc;
 use solana_client::{
     rpc_config::{
-        RpcAccountInfoConfig, RpcLargestAccountsConfig, RpcProgramAccountsConfig, RpcSupplyConfig,
-        RpcTokenAccountsFilter,
+        RpcAccountInfoConfig, RpcContextConfig, RpcLargestAccountsConfig, RpcProgramAccountsConfig,
+        RpcSupplyConfig, RpcTokenAccountsFilter,
     },
     rpc_response::{
         OptionalContext, RpcAccountBalance, RpcKeyedAccount, RpcSupply, RpcTokenAccountBalance,
@@ -18,7 +18,6 @@ use super::{
     RunloopContext, State, SurfnetRpcContext,
     utils::{optimize_filters, verify_filters, verify_pubkey, verify_token_account_filter},
 };
-use crate::surfnet::locker::SvmAccessContext;
 
 #[rpc]
 pub trait AccountsScan {
@@ -489,25 +488,28 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
             }
 
             let account_config = config.account_config;
-            // The locker reads the value under its own guard after any fetch, so take the slot first.
-            let read =
-                svm_locker.read_slot(account_config.commitment, account_config.min_context_slot)?;
+            let at = RpcContextConfig {
+                commitment: account_config.commitment,
+                min_context_slot: account_config.min_context_slot,
+            };
+            // Refuse before asking the datasource; the value's guard reads the slot again.
+            svm_locker.read_slot(at.commitment, at.min_context_slot)?;
 
             // Get program-owned accounts from the account registry
             let program_accounts = svm_locker
                 .get_program_accounts(
                     &remote_ctx.map(|(client, _)| client),
+                    at,
                     &program_id,
                     account_config,
                     filters,
                 )
-                .await?
-                .inner;
+                .await?;
 
             if config.with_context.unwrap_or(false) {
-                Ok(OptionalContext::Context(read.respond(program_accounts)))
+                Ok(OptionalContext::Context(program_accounts))
             } else {
-                Ok(OptionalContext::NoContext(program_accounts))
+                Ok(OptionalContext::NoContext(program_accounts.value))
             }
         })
     }
@@ -527,14 +529,13 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
         };
 
         Box::pin(async move {
-            // The locker reads the value under its own guard after any fetch, so take the slot first.
-            let read = svm_locker.read_slot(config.commitment, None)?;
-            let SvmAccessContext {
-                inner: largest_accounts,
-                ..
-            } = svm_locker.get_largest_accounts(&remote_ctx, config).await?;
-
-            Ok(read.respond(largest_accounts))
+            let at = RpcContextConfig {
+                commitment: config.commitment,
+                min_context_slot: None,
+            };
+            Ok(svm_locker
+                .get_largest_accounts(&remote_ctx, at, config)
+                .await?)
         })
     }
 
@@ -593,16 +594,13 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
         };
 
         Box::pin(async move {
-            // The locker reads the value under its own guard after any fetch, so take the slot first.
-            let read = svm_locker.read_slot(commitment, None)?;
-            let SvmAccessContext {
-                inner: largest_accounts,
-                ..
-            } = svm_locker
-                .get_token_largest_accounts(&remote_ctx, &mint)
-                .await?;
-
-            Ok(read.respond(largest_accounts))
+            let at = RpcContextConfig {
+                commitment,
+                min_context_slot: None,
+            };
+            Ok(svm_locker
+                .get_token_largest_accounts(&remote_ctx, at, &mint)
+                .await?)
         })
     }
 
@@ -628,22 +626,22 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
         };
 
         Box::pin(async move {
-            // The locker reads the value under its own guard after any fetch, so take the slot first.
-            let read = svm_locker.read_slot(config.commitment, config.min_context_slot)?;
             let filter = verify_token_account_filter(token_account_filter)?;
-            let SvmAccessContext {
-                inner: token_accounts,
-                ..
-            } = svm_locker
+            let at = RpcContextConfig {
+                commitment: config.commitment,
+                min_context_slot: config.min_context_slot,
+            };
+            // Refuse before asking the datasource; the value's guard reads the slot again.
+            svm_locker.read_slot(at.commitment, at.min_context_slot)?;
+            Ok(svm_locker
                 .get_token_accounts_by_owner(
                     &remote_ctx.map(|(client, _)| client),
+                    at,
                     owner,
                     &filter,
                     &config,
                 )
-                .await?;
-
-            Ok(read.respond(token_accounts))
+                .await?)
         })
     }
 
@@ -670,18 +668,16 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
 
         Box::pin(async move {
             let filter = verify_token_account_filter(token_account_filter)?;
-
-            // The locker reads the value under its own guard after any fetch, so take the slot first.
-            let read = svm_locker.read_slot(config.commitment, config.min_context_slot)?;
+            let at = RpcContextConfig {
+                commitment: config.commitment,
+                min_context_slot: config.min_context_slot,
+            };
+            // Refuse before asking the datasource; the value's guard reads the slot again.
+            svm_locker.read_slot(at.commitment, at.min_context_slot)?;
             let remote_ctx = remote_ctx.map(|(r, _)| r);
-            let SvmAccessContext {
-                inner: keyed_accounts,
-                ..
-            } = svm_locker
-                .get_token_accounts_by_delegate(&remote_ctx, delegate, &filter, &config)
-                .await?;
-
-            Ok(read.respond(keyed_accounts))
+            Ok(svm_locker
+                .get_token_accounts_by_delegate(&remote_ctx, at, delegate, &filter, &config)
+                .await?)
         })
     }
 }
@@ -1918,5 +1914,190 @@ mod tests {
             vec![program_accounts, by_owner, by_delegate],
             vec![Ok(confirmed); 3]
         );
+    }
+
+    /// On a fresh fork, a `jsonParsed` scan still parses the token accounts only the datasource
+    /// holds. The datasource returns their raw bytes, so the surfnet fetches each one's mint to
+    /// read its decimals instead of falling back to base64.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_remote_token_account_is_parsed_with_its_fetched_mint() {
+        use base64::{Engine, prelude::BASE64_STANDARD};
+        use serde_json::json;
+        use solana_account_decoder::{UiAccountData, UiAccountEncoding};
+        use spl_token_interface::state::{AccountState, Mint};
+
+        use crate::{surfnet::remote::SurfnetRemoteClient, tests::helpers::rpc_by_method};
+
+        let (owner, mint, token_account) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let mut token_data = vec![0; TokenAccount::LEN];
+        TokenAccount {
+            mint,
+            owner,
+            amount: 1_500_000,
+            state: AccountState::Initialized,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut token_data);
+        let mut mint_data = vec![0; Mint::LEN];
+        Mint {
+            supply: 1_500_000,
+            decimals: 6,
+            is_initialized: true,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut mint_data);
+        let raw = |data: &[u8]| {
+            json!({
+                "data": [BASE64_STANDARD.encode(data), "base64"],
+                "executable": false,
+                "lamports": 2_039_280,
+                "owner": spl_token_interface::ID.to_string(),
+                "rentEpoch": 0,
+                "space": data.len(),
+            })
+        };
+        let datasource = rpc_by_method(vec![
+            (
+                "getTokenAccountsByOwner",
+                json!({
+                    "context": { "slot": 1 },
+                    "value": [{ "pubkey": token_account.to_string(), "account": raw(&token_data) }],
+                }),
+            ),
+            (
+                "getMultipleAccounts",
+                json!({ "context": { "slot": 1 }, "value": [raw(&mint_data)] }),
+            ),
+        ])
+        .await;
+        let mut setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(datasource));
+
+        let response = setup
+            .rpc
+            .get_token_accounts_by_owner(
+                Some(setup.context.clone()),
+                owner.to_string(),
+                RpcTokenAccountsFilter::ProgramId(spl_token_interface::ID.to_string()),
+                Some(RpcAccountInfoConfig {
+                    encoding: Some(UiAccountEncoding::JsonParsed),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+
+        let [keyed] = &response.value[..] else {
+            panic!(
+                "expected the remote token account, got {:?}",
+                response.value
+            );
+        };
+        assert_eq!(keyed.pubkey, token_account.to_string());
+        let UiAccountData::Json(parsed) = &keyed.account.data else {
+            panic!("expected jsonParsed data, got {:?}", keyed.account.data);
+        };
+        assert_eq!(
+            parsed.parsed["info"]["tokenAmount"]["uiAmountString"],
+            "1.5"
+        );
+    }
+
+    /// The datasource's copy of a token account doesn't stand in for the surfnet's own history.
+    /// The datasource still lists the account under its original owner, the surfnet gave it to
+    /// another owner by the confirmed slot, and a later write gave it back: a confirmed scan by
+    /// the original owner leaves it out, as it belonged to the other owner at that slot.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_remote_copy_does_not_list_an_account_the_surfnet_excluded_at_its_slot() {
+        use base64::{Engine, prelude::BASE64_STANDARD};
+        use serde_json::json;
+        use spl_token_interface::state::AccountState;
+
+        use crate::{surfnet::remote::SurfnetRemoteClient, tests::helpers::rpc_by_method};
+
+        let (original_owner, other_owner, mint, token_account) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let owned_by = |owner: Pubkey| {
+            let mut data = vec![0; TokenAccount::LEN];
+            TokenAccount {
+                mint,
+                owner,
+                amount: 1,
+                state: AccountState::Initialized,
+                ..Default::default()
+            }
+            .pack_into_slice(&mut data);
+            Account {
+                lamports: 2_039_280,
+                data,
+                owner: spl_token_interface::ID,
+                executable: false,
+                rent_epoch: 0,
+            }
+        };
+        let original = owned_by(original_owner);
+        let datasource = rpc_by_method(vec![(
+            "getTokenAccountsByOwner",
+            json!({
+                "context": { "slot": 1 },
+                "value": [{
+                    "pubkey": token_account.to_string(),
+                    "account": {
+                        "data": [BASE64_STANDARD.encode(&original.data), "base64"],
+                        "executable": false,
+                        "lamports": original.lamports,
+                        "owner": spl_token_interface::ID.to_string(),
+                        "rentEpoch": 0,
+                        "space": original.data.len(),
+                    },
+                }],
+            }),
+        )])
+        .await;
+        let mut setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(datasource));
+        let locker = &setup.context.svm_locker;
+        locker
+            .with_svm_writer(|svm| svm.set_account(&token_account, owned_by(other_owner)))
+            .unwrap();
+        locker.confirm_current_block(&None).await.unwrap();
+        locker
+            .with_svm_writer(|svm| {
+                let slot = svm.get_latest_absolute_slot();
+                svm.set_scenario_override_account(&token_account, original, slot)
+            })
+            .unwrap();
+
+        let scan = |commitment| {
+            setup.rpc.get_token_accounts_by_owner(
+                Some(setup.context.clone()),
+                original_owner.to_string(),
+                RpcTokenAccountsFilter::ProgramId(spl_token_interface::ID.to_string()),
+                Some(RpcAccountInfoConfig {
+                    commitment: Some(commitment),
+                    ..Default::default()
+                }),
+            )
+        };
+        let listed = |response: solana_client::rpc_response::Response<Vec<_>>| {
+            response
+                .value
+                .into_iter()
+                .map(|keyed: solana_client::rpc_response::RpcKeyedAccount| keyed.pubkey)
+                .collect::<Vec<_>>()
+        };
+
+        let confirmed = scan(CommitmentConfig::confirmed()).await.unwrap();
+        assert_eq!(listed(confirmed), Vec::<String>::new());
+        let processed = scan(CommitmentConfig::processed()).await.unwrap();
+        assert_eq!(listed(processed), vec![token_account.to_string()]);
     }
 }
