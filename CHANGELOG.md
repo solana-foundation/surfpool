@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.12.0](https://github.com/solana-foundation/surfpool/compare/v1.11.0...v1.12.0) (2026-12-18)
+
+
+### Features
+
+* **cli:** support updating to edge releases ([#1039](https://github.com/solana-foundation/surfpool/issues/1039)) ([fcc4341](https://github.com/solana-foundation/surfpool/commit/fcc43414f8c8f4adda7448b53d9c418c005d3427))
+* **core:** name the program error when a transaction fails ([#950](https://github.com/solana-foundation/surfpool/issues/950)) ([5064a40](https://github.com/solana-foundation/surfpool/commit/5064a403991ae1b4ab70ba9755c711c60e15262d))
+* **scenarios:** add Phoenix spot collateral templates and refresh its IDL ([#1035](https://github.com/solana-foundation/surfpool/issues/1035)) ([6e7179f](https://github.com/solana-foundation/surfpool/commit/6e7179ff92f96283032c4cebb6115f7c2c253450))
+
+
+### Bug Fixes
+
+* **rpc:** return null accounts from a failed simulateTransaction, like Agave ([#1019](https://github.com/solana-foundation/surfpool/issues/1019)) ([b04a31a](https://github.com/solana-foundation/surfpool/commit/b04a31af2a4d5111fce1a21ecd650af53efb6b09))
+* **scenarios:** bundle the latest Pump IDL from pump-public-docs ([#1036](https://github.com/solana-foundation/surfpool/issues/1036)) ([1db1d50](https://github.com/solana-foundation/surfpool/commit/1db1d50e52c9262b53b38223fb2bb5a3c7190020))
+* **scenarios:** bundle the published Jupiter v6 and Kamino Lend IDLs ([#1034](https://github.com/solana-foundation/surfpool/issues/1034)) ([dd3de94](https://github.com/solana-foundation/surfpool/commit/dd3de94250c26b5333b30c0ea616a5dc31a6dece))
+
 ## [1.11.0](https://github.com/solana-foundation/surfpool/compare/v1.10.0...v1.11.0) (2026-12-16)
 
 
