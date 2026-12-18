@@ -1,6 +1,8 @@
 //! `SurfnetBuilder::snapshot` and `SurfnetBuilder::snapshot_file` preload
 //! accounts the way the CLI's `--snapshot` flag does, so an offline surfnet
 //! can start from state exported by `surfnet_exportSnapshot`.
+//! `SurfnetBuilder::account_dir` preloads `solana-test-validator --account-dir`
+//! fixtures.
 
 use std::collections::BTreeMap;
 
@@ -202,4 +204,106 @@ async fn restored_balances_win_over_startup_airdrops() {
         surfnet.rpc_client().get_balance(&payer_pubkey).unwrap(),
         123_456_789
     );
+}
+
+fn write_account_file(
+    dir: &std::path::Path,
+    name: &str,
+    pubkey: &Pubkey,
+    account: serde_json::Value,
+) {
+    let contents = serde_json::json!({ "pubkey": pubkey.to_string(), "account": account });
+    std::fs::write(dir.join(name), contents.to_string()).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn account_dir_preloads_test_validator_account_files() {
+    let base64_address = Pubkey::new_unique();
+    let base58_address = Pubkey::new_unique();
+    let owner = Pubkey::new_unique();
+    let dir = tempfile::tempdir().unwrap();
+    write_account_file(
+        dir.path(),
+        "base64.json",
+        &base64_address,
+        serde_json::json!({
+            "lamports": 1_461_600,
+            "data": [BASE64_STANDARD.encode([1, 2, 3]), "base64"],
+            "owner": owner.to_string(),
+            "executable": false,
+            "rentEpoch": u64::MAX,
+            "space": 3,
+        }),
+    );
+    write_account_file(
+        dir.path(),
+        "base58.json",
+        &base58_address,
+        serde_json::json!({
+            "lamports": 2_000_000,
+            "data": ["2VfUX", "base58"],
+            "owner": owner.to_string(),
+            "executable": false,
+            "rentEpoch": 0,
+        }),
+    );
+    std::fs::write(dir.path().join("README.md"), "not an account").unwrap();
+    std::fs::create_dir(dir.path().join("nested.json")).unwrap();
+
+    let surfnet = Surfnet::builder()
+        .account_dir(dir.path())
+        .start()
+        .await
+        .unwrap();
+
+    let account = surfnet.rpc_client().get_account(&base64_address).unwrap();
+    assert_eq!(account.lamports, 1_461_600);
+    assert_eq!(account.owner, owner);
+    assert_eq!(account.data, vec![1, 2, 3]);
+    assert_eq!(account.rent_epoch, u64::MAX);
+
+    let account = surfnet.rpc_client().get_account(&base58_address).unwrap();
+    assert_eq!(account.lamports, 2_000_000);
+    assert_eq!(account.data, vec![1, 2, 3, 4]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_account_files_fail_startup() {
+    let valid_account = serde_json::json!({
+        "lamports": 1,
+        "data": ["", "base64"],
+        "owner": Pubkey::new_unique().to_string(),
+        "executable": false,
+        "rentEpoch": 0,
+    });
+    let mut bad_owner = valid_account.clone();
+    bad_owner["owner"] = "not-a-pubkey".into();
+    let cases = [
+        ("{}".to_string(), "missing field"),
+        (
+            serde_json::json!({ "pubkey": "not-a-pubkey", "account": valid_account }).to_string(),
+            "invalid pubkey",
+        ),
+        (
+            serde_json::json!({ "pubkey": Pubkey::new_unique().to_string(), "account": bad_owner })
+                .to_string(),
+            "invalid owner",
+        ),
+    ];
+
+    for (contents, expected) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("broken.json"), contents).unwrap();
+
+        let result = Surfnet::builder().account_dir(dir.path()).start().await;
+
+        match result {
+            Err(SurfnetError::Startup(message)) => {
+                assert!(message.contains("broken.json"), "{message}");
+                assert!(message.contains(expected), "{message}");
+            }
+            Err(other) => panic!("expected a startup error, got {other}"),
+            Ok(_) => panic!("expected a startup error, got a running surfnet"),
+        }
+    }
 }
