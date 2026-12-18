@@ -1168,19 +1168,46 @@ mod tests {
             )
             .await;
 
-        assert!(
-            res.is_err(),
-            "Should fail for account with invalid mint data"
-        );
+        let err = res.expect_err("Should fail for account with invalid mint data");
+        assert_eq!(err.code, jsonrpc_core::ErrorCode::InvalidParams);
+        assert_eq!(err.message, "Invalid param: mint could not be unpacked");
+    }
 
-        let error_msg = res.unwrap_err().to_string();
-        assert!(
-            error_msg.eq("Parse error: Failed to unpack mint account"),
-            "Incorrect error received: {}",
-            error_msg
-        );
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_token_account_balance_of_a_mint_is_invalid_params() {
+        let setup = TestSetup::new(SurfpoolAccountsDataRpc);
 
-        println!("✅ Invalid mint data correctly rejected: {}", error_msg);
+        let mint = Pubkey::new_unique();
+        let mut data = [0; Mint::LEN];
+        Mint {
+            decimals: 6,
+            is_initialized: true,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut data);
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer
+                .set_account(
+                    &mint,
+                    Account {
+                        lamports: 1_000_000,
+                        data: data.to_vec(),
+                        owner: spl_token_interface::id(),
+                        executable: false,
+                        rent_epoch: 0,
+                    },
+                )
+                .unwrap();
+        });
+
+        let err = setup
+            .rpc
+            .get_token_account_balance(Some(setup.context), mint.to_string(), None)
+            .await
+            .expect_err("a mint is not a token account");
+
+        assert_eq!(err.code, jsonrpc_core::ErrorCode::InvalidParams);
+        assert_eq!(err.message, "Invalid param: not a Token account");
     }
 
     #[ignore = "requires-network"]
