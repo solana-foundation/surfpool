@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797520557136,
+  "lastUpdate": 1797607861124,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -2339,6 +2339,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2315.15407160571,
             "range": "2291.3..2319.1",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "micaiahreid@gmail.com",
+            "name": "Micaiah Reid",
+            "username": "MicaiahReid"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "8b1aed54bb0e1512d1c38ccbd28c8738084f1feb",
+          "message": "ci: remove unused macos LLVM installation (#1038)",
+          "timestamp": "2026-12-18T10:26:19-05:00",
+          "tree_id": "d73de478f05ef4fbf43f5b8f2f51be9dc3425ce4",
+          "url": "https://github.com/solana-foundation/surfpool/commit/8b1aed54bb0e1512d1c38ccbd28c8738084f1feb"
+        },
+        "date": 1797607860013,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.8,
+            "range": "97.6..99.2",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 63784.4,
+            "range": "62898.0..65331.1",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2308.1,
+            "range": "2278.5..2378.5",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2259.800549106704,
+            "range": "2221.4..2326.7",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2375.2,
+            "range": "2356.7..2435.0",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2323.4850973618395,
+            "range": "2306.2..2378.6",
             "unit": "tx/s"
           }
         ]
