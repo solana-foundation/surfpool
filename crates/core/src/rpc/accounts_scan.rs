@@ -712,7 +712,8 @@ mod tests {
     use super::{AccountsScan, SurfpoolAccountsScanRpc};
     use crate::{
         rpc::surfnet_cheatcodes::{SurfnetCheatcodes, SurfnetCheatcodesRpc},
-        tests::helpers::TestSetup,
+        surfnet::remote::SurfnetRemoteClient,
+        tests::helpers::{TestSetup, canned_rpc},
     };
 
     const VALID_PUBKEY_1: &str = "11111111111111111111111111111112";
@@ -1917,6 +1918,273 @@ mod tests {
         assert_eq!(
             vec![program_accounts, by_owner, by_delegate],
             vec![Ok(confirmed); 3]
+        );
+    }
+
+    /// How the datasource lists `account` at `pubkey`.
+    fn remote_keyed_account(pubkey: &Pubkey, account: &Account) -> String {
+        use base64::Engine;
+
+        format!(
+            r#"{{"pubkey":"{pubkey}","account":{{"data":["{}","base64"],"executable":false,"lamports":{},"owner":"{}","rentEpoch":0,"space":{}}}}}"#,
+            base64::prelude::BASE64_STANDARD.encode(&account.data),
+            account.lamports,
+            account.owner,
+            account.data.len()
+        )
+    }
+
+    /// A scan answers from local state for every account the surfnet holds or has closed, as
+    /// `getAccountInfo` does: the datasource's copy must not bring a closed account back, nor
+    /// report an account changed here with its upstream data or under a filter it no longer
+    /// matches.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_program_accounts_answers_from_local_state_for_forked_accounts() {
+        let program_id = Pubkey::new_unique();
+        let upstream = |byte: u8| Account {
+            lamports: 1_000_000,
+            data: vec![byte; 8],
+            owner: program_id,
+            executable: false,
+            rent_epoch: 0,
+        };
+        let (changed, closed, remote_only) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+
+        let mut setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        // Both were forked from the datasource; one is rewritten, the other closed, which
+        // leaves the default account a closing transaction leaves.
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer.set_account(&changed, upstream(1)).unwrap();
+            svm_writer.set_account(&closed, upstream(1)).unwrap();
+            svm_writer.set_account(&changed, upstream(2)).unwrap();
+            svm_writer.set_account(&closed, Account::default()).unwrap();
+        });
+        let remote = [changed, closed, remote_only]
+            .iter()
+            .map(|pubkey| remote_keyed_account(pubkey, &upstream(1)))
+            .join(",");
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(
+            canned_rpc(format!("[{remote}]")).await,
+        ));
+
+        let scan = |filters: Option<Vec<RpcFilterType>>| {
+            let setup = &setup;
+            async move {
+                let OptionalContext::NoContext(accounts) = setup
+                    .rpc
+                    .get_program_accounts(
+                        Some(setup.context.clone()),
+                        program_id.to_string(),
+                        Some(RpcProgramAccountsConfig {
+                            filters,
+                            ..Default::default()
+                        }),
+                    )
+                    .await
+                    .unwrap()
+                else {
+                    panic!("withContext was not requested");
+                };
+                accounts
+                    .into_iter()
+                    .map(|keyed| {
+                        let data = keyed.account.data.decode().unwrap();
+                        (keyed.pubkey, data)
+                    })
+                    .sorted()
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        let expected = [(changed, vec![2; 8]), (remote_only, vec![1; 8])]
+            .into_iter()
+            .map(|(pubkey, data)| (pubkey.to_string(), data))
+            .sorted()
+            .collect::<Vec<_>>();
+        assert_eq!(scan(None).await, expected);
+        let upstream_bytes = Some(vec![RpcFilterType::Memcmp(Memcmp::new(
+            0,
+            MemcmpEncodedBytes::Bytes(vec![1]),
+        ))]);
+        assert_eq!(
+            scan(upstream_bytes).await,
+            vec![(remote_only.to_string(), vec![1; 8])]
+        );
+    }
+
+    /// The token scans merge the datasource's accounts the same way: an account handed to
+    /// another owner (which revokes its delegate) or closed here is not listed with its
+    /// upstream owner, delegate or balance.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_token_account_scans_answer_from_local_state_for_forked_accounts() {
+        let (owner, delegate, mint) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let token_account = |owner: Pubkey, amount: u64, delegate: Option<Pubkey>| {
+            let mut data = vec![0; TokenAccount::LEN];
+            TokenAccount {
+                mint,
+                owner,
+                amount,
+                delegate: delegate.into(),
+                delegated_amount: delegate.map_or(0, |_| amount),
+                state: spl_token_interface::state::AccountState::Initialized,
+                ..Default::default()
+            }
+            .pack_into_slice(&mut data);
+            Account {
+                lamports: 2_039_280,
+                data,
+                owner: spl_token_interface::id(),
+                executable: false,
+                rent_epoch: 0,
+            }
+        };
+        let (transferred, closed, remote_only) = (
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+            Pubkey::new_unique(),
+        );
+        let upstream = [(transferred, 100), (closed, 0), (remote_only, 50)];
+
+        let mut setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer
+                .set_account(&transferred, token_account(owner, 100, Some(delegate)))
+                .unwrap();
+            svm_writer
+                .set_account(&closed, token_account(owner, 0, Some(delegate)))
+                .unwrap();
+            svm_writer
+                .set_account(&transferred, token_account(Pubkey::new_unique(), 10, None))
+                .unwrap();
+            svm_writer.set_account(&closed, Account::default()).unwrap();
+        });
+
+        let keyed = upstream
+            .iter()
+            .map(|(pubkey, amount)| {
+                remote_keyed_account(pubkey, &token_account(owner, *amount, Some(delegate)))
+            })
+            .join(",");
+        let keyed_reply = format!(r#"{{"context":{{"slot":1}},"value":[{keyed}]}}"#);
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(
+            canned_rpc(keyed_reply.clone()).await,
+        ));
+        let by_owner = setup
+            .rpc
+            .get_token_accounts_by_owner(
+                Some(setup.context.clone()),
+                owner.to_string(),
+                RpcTokenAccountsFilter::Mint(mint.to_string()),
+                None,
+            )
+            .await
+            .unwrap()
+            .value
+            .into_iter()
+            .map(|keyed| keyed.pubkey)
+            .collect::<Vec<_>>();
+        assert_eq!(by_owner, vec![remote_only.to_string()]);
+
+        setup.context.remote_rpc_client =
+            Some(SurfnetRemoteClient::new(canned_rpc(keyed_reply).await));
+        let by_delegate = setup
+            .rpc
+            .get_token_accounts_by_delegate(
+                Some(setup.context.clone()),
+                delegate.to_string(),
+                RpcTokenAccountsFilter::Mint(mint.to_string()),
+                None,
+            )
+            .await
+            .unwrap()
+            .value
+            .into_iter()
+            .map(|keyed| keyed.pubkey)
+            .collect::<Vec<_>>();
+        assert_eq!(by_delegate, vec![remote_only.to_string()]);
+
+        let balances = upstream
+            .iter()
+            .map(|(pubkey, amount)| {
+                format!(
+                    r#"{{"address":"{pubkey}","amount":"{amount}","decimals":0,"uiAmount":{amount}.0,"uiAmountString":"{amount}"}}"#
+                )
+            })
+            .join(",");
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(
+            canned_rpc(format!(
+                r#"{{"context":{{"slot":1}},"value":[{balances}]}}"#
+            ))
+            .await,
+        ));
+        let largest = setup
+            .rpc
+            .get_token_largest_accounts(Some(setup.context.clone()), mint.to_string(), None)
+            .await
+            .unwrap()
+            .value
+            .into_iter()
+            .map(|balance| balance.address)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            largest,
+            vec![remote_only.to_string(), transferred.to_string()]
+        );
+    }
+
+    /// Accounts LiteSVM loads at genesis, like the SPL Token program, are not indexed, so a
+    /// scan can't list them locally: the datasource's copy still stands in for them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_program_accounts_keeps_the_datasource_copy_of_unindexed_genesis_accounts() {
+        let token_program = spl_token_interface::id();
+
+        let mut setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        let loader = setup.context.svm_locker.with_svm_reader(|svm_reader| {
+            let loader = svm_reader
+                .inner
+                .get_account_no_db(&token_program)
+                .expect("LiteSVM loads the SPL Token program")
+                .owner;
+            let indexed = svm_reader.get_account_owned_by(&loader).unwrap();
+            assert!(indexed.iter().all(|(pubkey, _)| *pubkey != token_program));
+            loader
+        });
+        let upstream = Account {
+            lamports: 1_141_440,
+            data: vec![0; 8],
+            owner: loader,
+            executable: true,
+            rent_epoch: 0,
+        };
+        setup.context.remote_rpc_client = Some(SurfnetRemoteClient::new(
+            canned_rpc(format!(
+                "[{}]",
+                remote_keyed_account(&token_program, &upstream)
+            ))
+            .await,
+        ));
+
+        let OptionalContext::NoContext(accounts) = setup
+            .rpc
+            .get_program_accounts(Some(setup.context.clone()), loader.to_string(), None)
+            .await
+            .unwrap()
+        else {
+            panic!("withContext was not requested");
+        };
+        assert!(
+            accounts
+                .iter()
+                .any(|keyed| keyed.pubkey == token_program.to_string()),
+            "the SPL Token program should be listed under its loader"
         );
     }
 }
