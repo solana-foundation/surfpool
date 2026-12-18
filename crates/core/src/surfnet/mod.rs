@@ -208,6 +208,7 @@ pub type LogsSubscriptionData = (
     CommitmentLevel,
     RpcTransactionLogsFilter,
     Sender<(Slot, RpcLogsResponse)>,
+    std::sync::Weak<Receiver<(Slot, RpcLogsResponse)>>,
 );
 
 /// A `blockSubscribe` subscription: its commitment, the account its blocks must mention, if any,

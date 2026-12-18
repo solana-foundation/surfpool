@@ -4902,11 +4902,18 @@ impl SurfnetSvm {
         &mut self,
         commitment_level: &CommitmentLevel,
         filter: &RpcTransactionLogsFilter,
-    ) -> Receiver<(Slot, RpcLogsResponse)> {
+    ) -> Arc<Receiver<(Slot, RpcLogsResponse)>> {
         let (tx, rx) = unbounded();
+        let rx = Arc::new(rx);
         self.logs_subscriptions
-            .push((*commitment_level, filter.clone(), tx));
+            .push((*commitment_level, filter.clone(), tx, Arc::downgrade(&rx)));
         rx
+    }
+
+    /// Drops log subscriptions whose receiver is gone.
+    pub fn prune_logs_subscriptions(&mut self) {
+        self.logs_subscriptions
+            .retain(|(_, _, _, rx)| rx.strong_count() > 0);
     }
 
     pub fn notify_logs_subscribers(
@@ -4916,7 +4923,8 @@ impl SurfnetSvm {
         logs: Vec<String>,
         commitment_level: CommitmentLevel,
     ) {
-        for (expected_level, filter, tx) in self.logs_subscriptions.iter() {
+        self.prune_logs_subscriptions();
+        for (expected_level, filter, tx, _) in self.logs_subscriptions.iter() {
             if !expected_level.eq(&commitment_level) {
                 continue; // Skip if commitment level is not expected
             }

@@ -1197,6 +1197,33 @@ impl SurfpoolWsRpc {
 
         true
     }
+
+    /// The error Agave returns when an unsubscribe names an unknown subscription.
+    fn invalid_subscription_id_error() -> Error {
+        Error {
+            code: ErrorCode::InvalidParams,
+            message: "Invalid subscription id.".into(),
+            data: None,
+        }
+    }
+
+    /// Removes `subscription` from `active` and returns `true` only when it existed,
+    /// as Agave's `RpcSolPubSubImpl::unsubscribe` does.
+    fn unsubscribe<T>(
+        active: &Arc<RwLock<HashMap<SubscriptionId, T>>>,
+        map_name: &str,
+        subscription: SubscriptionId,
+    ) -> Result<bool> {
+        let Ok(mut guard) = active.write() else {
+            log::error!("Failed to acquire write lock on {map_name}");
+            return Err(Error::internal_error());
+        };
+        if guard.remove(&subscription).is_some() {
+            Ok(true)
+        } else {
+            Err(Self::invalid_subscription_id_error())
+        }
+    }
 }
 
 impl Rpc for SurfpoolWsRpc {
@@ -1427,17 +1454,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        if let Ok(mut guard) = self.signature_subscription_map.write() {
-            guard.remove(&subscription);
-        } else {
-            log::error!("Failed to acquire write lock on signature_subscription_map");
-            return Err(Error {
-                code: ErrorCode::InternalError,
-                message: "Internal error.".into(),
-                data: None,
-            });
-        };
-        Ok(true)
+        Self::unsubscribe(
+            &self.signature_subscription_map,
+            "signature_subscription_map",
+            subscription,
+        )
     }
 
     /// Implementation of account subscription for WebSocket clients.
@@ -1494,6 +1515,7 @@ impl Rpc for SurfpoolWsRpc {
             commitment: None,
             encoding: None,
         });
+        let commitment = config.commitment.unwrap_or_default();
 
         let id = self.uid.fetch_add(1, atomic::Ordering::SeqCst);
         let sub_id = SubscriptionId::Number(id as u64);
@@ -1530,6 +1552,8 @@ impl Rpc for SurfpoolWsRpc {
             // subscribe to account updates
             let rx = svm_locker.subscribe_for_account_updates(&pubkey, config.encoding);
             let wake = svm_locker.subscription_wake();
+            // Hold an update below the requested commitment until that commitment is met.
+            let mut pending: Option<(Slot, UiAccount)> = None;
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1542,8 +1566,20 @@ impl Rpc for SurfpoolWsRpc {
                     break;
                 }
 
-                let Ok((slot, ui_account)) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await
-                else {
+                if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
+                    pending = Some(update);
+                }
+
+                let Some((slot, _)) = pending.as_ref() else {
+                    continue;
+                };
+                let slot = *slot;
+                let ready =
+                    svm_locker.with_svm_reader(|svm| slot <= svm.slot_for_commitment(&commitment));
+                if !ready {
+                    continue;
+                }
+                let Some((slot, ui_account)) = pending.take() else {
                     continue;
                 };
 
@@ -1587,17 +1623,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        if let Ok(mut guard) = self.account_subscription_map.write() {
-            guard.remove(&subscription)
-        } else {
-            log::error!("Failed to acquire write lock on account_subscription_map");
-            return Err(Error {
-                code: ErrorCode::InternalError,
-                message: "Internal error.".into(),
-                data: None,
-            });
-        };
-        Ok(true)
+        Self::unsubscribe(
+            &self.account_subscription_map,
+            "account_subscription_map",
+            subscription,
+        )
     }
 
     fn slot_subscribe(&self, meta: Self::Metadata, subscriber: Subscriber<SlotInfo>) {
@@ -1680,17 +1710,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        if let Ok(mut guard) = self.slot_subscription_map.write() {
-            guard.remove(&subscription)
-        } else {
-            log::error!("Failed to acquire write lock on slot_subscription_map");
-            return Err(Error {
-                code: ErrorCode::InternalError,
-                message: "Internal error.".into(),
-                data: None,
-            });
-        };
-        Ok(true)
+        Self::unsubscribe(
+            &self.slot_subscription_map,
+            "slot_subscription_map",
+            subscription,
+        )
     }
 
     fn logs_subscribe(
@@ -1774,6 +1798,11 @@ impl Rpc for SurfpoolWsRpc {
                     break;
                 }
             }
+
+            // The SVM keeps the sender until it is pruned; drop the receiver first so
+            // an unsubscribed client does not leave its entry behind.
+            drop(rx);
+            svm_locker.with_svm_writer(|svm| svm.prune_logs_subscriptions());
         });
     }
 
@@ -1782,17 +1811,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        if let Ok(mut guard) = self.logs_subscription_map.write() {
-            guard.remove(&subscription);
-        } else {
-            log::error!("Failed to acquire write lock on logs_subscription_map");
-            return Err(Error {
-                code: ErrorCode::InternalError,
-                message: "Internal error.".into(),
-                data: None,
-            });
-        };
-        Ok(true)
+        Self::unsubscribe(
+            &self.logs_subscription_map,
+            "logs_subscription_map",
+            subscription,
+        )
     }
 
     fn root_subscribe(&self, meta: Self::Metadata, _subscriber: Subscriber<RpcResponse<()>>) {
@@ -1806,7 +1829,8 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         _subscription: SubscriptionId,
     ) -> Result<bool> {
-        Ok(true)
+        // rootSubscribe is unimplemented, so no root subscription id can exist.
+        Err(Self::invalid_subscription_id_error())
     }
 
     /// Implementation of program subscription for WebSocket clients.
@@ -1870,6 +1894,7 @@ impl Rpc for SurfpoolWsRpc {
             }
             optimize_filters(filters);
         }
+        let commitment = config.commitment.unwrap_or_default();
 
         let id = self.uid.fetch_add(1, atomic::Ordering::SeqCst);
         let sub_id = SubscriptionId::Number(id as u64);
@@ -1909,6 +1934,8 @@ impl Rpc for SurfpoolWsRpc {
                 config.filters,
             );
             let wake = svm_locker.subscription_wake();
+            // Hold an update below the requested commitment until that commitment is met.
+            let mut pending: Option<(Slot, RpcKeyedAccount)> = None;
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1921,8 +1948,20 @@ impl Rpc for SurfpoolWsRpc {
                     break;
                 }
 
-                let Ok((slot, keyed_account)) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await
-                else {
+                if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
+                    pending = Some(update);
+                }
+
+                let Some((slot, _)) = pending.as_ref() else {
+                    continue;
+                };
+                let slot = *slot;
+                let ready =
+                    svm_locker.with_svm_reader(|svm| slot <= svm.slot_for_commitment(&commitment));
+                if !ready {
+                    continue;
+                }
+                let Some((slot, keyed_account)) = pending.take() else {
                     continue;
                 };
 
@@ -1966,17 +2005,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        if let Ok(mut guard) = self.program_subscription_map.write() {
-            guard.remove(&subscription);
-        } else {
-            log::error!("Failed to acquire write lock on program_subscription_map");
-            return Err(Error {
-                code: ErrorCode::InternalError,
-                message: "Internal error.".into(),
-                data: None,
-            });
-        };
-        Ok(true)
+        Self::unsubscribe(
+            &self.program_subscription_map,
+            "program_subscription_map",
+            subscription,
+        )
     }
 
     fn slots_updates_subscribe(
@@ -2065,17 +2098,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        if let Ok(mut guard) = self.slots_updates_subscription_map.write() {
-            guard.remove(&subscription);
-        } else {
-            log::error!("Failed to acquire write lock on slots_updates_subscription_map");
-            return Err(Error {
-                code: ErrorCode::InternalError,
-                message: "Internal error.".into(),
-                data: None,
-            });
-        };
-        Ok(true)
+        Self::unsubscribe(
+            &self.slots_updates_subscription_map,
+            "slots_updates_subscription_map",
+            subscription,
+        )
     }
 
     fn block_subscribe(
@@ -2168,12 +2195,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        let Ok(mut guard) = self.block_subscription_map.write() else {
-            log::error!("Failed to acquire write lock on block_subscription_map");
-            return Err(Error::internal_error());
-        };
-        guard.remove(&subscription);
-        Ok(true)
+        Self::unsubscribe(
+            &self.block_subscription_map,
+            "block_subscription_map",
+            subscription,
+        )
     }
 
     fn vote_subscribe(&self, meta: Self::Metadata, _subscriber: Subscriber<RpcResponse<()>>) {
@@ -2187,7 +2213,8 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         _subscription: SubscriptionId,
     ) -> Result<bool> {
-        Ok(true)
+        // voteSubscribe is unimplemented, so no vote subscription id can exist.
+        Err(Self::invalid_subscription_id_error())
     }
 
     fn snapshot_subscribe(
@@ -2306,17 +2333,11 @@ impl Rpc for SurfpoolWsRpc {
         _meta: Option<Self::Metadata>,
         subscription: SubscriptionId,
     ) -> Result<bool> {
-        if let Ok(mut guard) = self.snapshot_subscription_map.write() {
-            guard.remove(&subscription);
-        } else {
-            log::error!("Failed to acquire write lock on snapshot_subscription_map");
-            return Err(Error {
-                code: ErrorCode::InternalError,
-                message: "Internal error.".into(),
-                data: None,
-            });
-        };
-        Ok(true)
+        Self::unsubscribe(
+            &self.snapshot_subscription_map,
+            "snapshot_subscription_map",
+            subscription,
+        )
     }
 }
 
@@ -2330,6 +2351,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn account_notifications_carry_the_slot_of_their_update() {
         use jsonrpc_core::futures::StreamExt;
+        use solana_commitment_config::CommitmentConfig;
 
         let setup = crate::tests::helpers::TestSetup::new(crate::rpc::minimal::SurfpoolMinimalRpc);
         let locker = setup.context.svm_locker.clone();
@@ -2351,7 +2373,10 @@ mod tests {
             Some(SurfpoolWebsocketMeta::new(setup.context.clone(), None)),
             subscriber,
             pubkey.to_string(),
-            None,
+            Some(RpcAccountSubscribeConfig {
+                commitment: Some(CommitmentConfig::processed()),
+                encoding: None,
+            }),
         );
         tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
 
@@ -2387,6 +2412,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn account_subscription_wakes_on_update_and_ends_on_unsubscribe() {
         use jsonrpc_core::futures::StreamExt;
+        use solana_commitment_config::CommitmentConfig;
 
         let setup = crate::tests::helpers::TestSetup::new(crate::rpc::minimal::SurfpoolMinimalRpc);
         let locker = setup.context.svm_locker.clone();
@@ -2410,7 +2436,10 @@ mod tests {
             Some(SurfpoolWebsocketMeta::new(setup.context.clone(), None)),
             subscriber,
             pubkey.to_string(),
-            None,
+            Some(RpcAccountSubscribeConfig {
+                commitment: Some(CommitmentConfig::processed()),
+                encoding: None,
+            }),
         );
         let sub_id = id_rx.await.unwrap().unwrap();
         let subscribed =
@@ -2494,5 +2523,231 @@ mod tests {
                 .expect_err(&format!("filters {filters:?} should be rejected"));
             assert_eq!(err.code, ErrorCode::InvalidParams);
         }
+    }
+
+    fn test_ws_rpc() -> SurfpoolWsRpc {
+        SurfpoolWsRpc {
+            uid: atomic::AtomicUsize::new(0),
+            signature_subscription_map: Default::default(),
+            account_subscription_map: Default::default(),
+            program_subscription_map: Default::default(),
+            slot_subscription_map: Default::default(),
+            slots_updates_subscription_map: Default::default(),
+            logs_subscription_map: Default::default(),
+            block_subscription_map: Default::default(),
+            snapshot_subscription_map: Default::default(),
+            tokio_handle: tokio::runtime::Handle::current(),
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unsubscribe_of_unknown_subscription_matches_agave() {
+        let rpc = test_ws_rpc();
+        let unknown = SubscriptionId::Number(404);
+        for (name, result) in [
+            (
+                "signature",
+                rpc.signature_unsubscribe(None, unknown.clone()),
+            ),
+            ("account", rpc.account_unsubscribe(None, unknown.clone())),
+            ("slot", rpc.slot_unsubscribe(None, unknown.clone())),
+            ("logs", rpc.logs_unsubscribe(None, unknown.clone())),
+            ("root", rpc.root_unsubscribe(None, unknown.clone())),
+            ("program", rpc.program_unsubscribe(None, unknown.clone())),
+            (
+                "slotsUpdates",
+                rpc.slots_updates_unsubscribe(None, unknown.clone()),
+            ),
+            ("block", rpc.block_unsubscribe(None, unknown.clone())),
+            ("vote", rpc.vote_unsubscribe(None, unknown.clone())),
+            ("snapshot", rpc.snapshot_unsubscribe(None, unknown.clone())),
+        ] {
+            let err = result.expect_err(&format!("{name} unsubscribe should reject an unknown id"));
+            assert_eq!(err.code, ErrorCode::InvalidParams, "{name}");
+            assert_eq!(err.message, "Invalid subscription id.", "{name}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn logs_unsubscribe_releases_the_svm_sender() {
+        let setup = crate::tests::helpers::TestSetup::new(crate::rpc::minimal::SurfpoolMinimalRpc);
+        let locker = setup.context.svm_locker.clone();
+        let rpc = test_ws_rpc();
+        let (subscriber, id_rx, _notifications) = Subscriber::new_test("logsSubscribe");
+        rpc.logs_subscribe(
+            Some(SurfpoolWebsocketMeta::new(setup.context.clone(), None)),
+            subscriber,
+            None,
+            None,
+        );
+        let id = id_rx.await.unwrap().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while locker.with_svm_reader(|svm| svm.logs_subscriptions.is_empty()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "subscription was never registered"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        rpc.logs_unsubscribe(None, id).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(
+            locker.with_svm_reader(|svm| svm.logs_subscriptions.len()),
+            0,
+            "an unsubscribed logs subscription is never pruned from the SVM"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn account_subscribe_honours_finalized_commitment() {
+        use crossbeam_channel::unbounded;
+        use jsonrpc_core::futures::StreamExt;
+        use solana_commitment_config::CommitmentConfig;
+        use solana_signer::Signer;
+        use solana_system_interface::instruction as system_instruction;
+        use solana_transaction::{Transaction, versioned::VersionedTransaction};
+
+        let setup = crate::tests::helpers::TestSetup::new(crate::rpc::minimal::SurfpoolMinimalRpc);
+        let locker = setup.context.svm_locker.clone();
+        let rpc = test_ws_rpc();
+        let payer = solana_keypair::Keypair::new();
+        locker
+            .airdrop(&payer.pubkey(), 2_000_000_000)
+            .unwrap()
+            .unwrap();
+        let recipient = Pubkey::new_unique();
+        let (subscriber, _id_rx, mut notifications) = Subscriber::new_test("accountSubscribe");
+        rpc.account_subscribe(
+            Some(SurfpoolWebsocketMeta::new(setup.context.clone(), None)),
+            subscriber,
+            payer.pubkey().to_string(),
+            Some(RpcAccountSubscribeConfig {
+                commitment: Some(CommitmentConfig::finalized()),
+                encoding: None,
+            }),
+        );
+        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+        let finalized_slot =
+            locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()));
+        let recent_blockhash = locker.with_svm_reader(|svm| svm.latest_blockhash());
+        let tx = Transaction::new_signed_with_payer(
+            &[system_instruction::transfer(
+                &payer.pubkey(),
+                &recipient,
+                1_000_000,
+            )],
+            Some(&payer.pubkey()),
+            &[&payer],
+            recent_blockhash,
+        );
+        let (status_tx, _status_rx) = unbounded();
+        locker
+            .process_transaction(
+                &None,
+                VersionedTransaction::from(tx),
+                status_tx,
+                false,
+                true,
+            )
+            .await
+            .unwrap();
+        let update_slot = locker.get_latest_absolute_slot();
+        assert!(update_slot > finalized_slot);
+        let early = tokio::time::timeout(
+            tokio::time::Duration::from_millis(300),
+            notifications.next(),
+        )
+        .await;
+        assert!(
+            early.is_err(),
+            "finalized accountSubscribe delivered an update for slot {update_slot} while finalized is {finalized_slot}"
+        );
+
+        // The held update goes out once its slot finalizes.
+        let mut confirmed = 0;
+        while locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()))
+            < update_slot
+        {
+            locker.confirm_current_block(&None).await.unwrap();
+            confirmed += 1;
+            assert!(confirmed <= 64, "update slot never finalized");
+        }
+        let notification =
+            tokio::time::timeout(tokio::time::Duration::from_secs(5), notifications.next())
+                .await
+                .expect("finalized accountSubscribe should deliver after the slot finalizes")
+                .unwrap();
+        let notification: serde_json::Value = serde_json::from_str(&notification).unwrap();
+        assert_eq!(
+            notification["params"]["result"]["context"]["slot"],
+            update_slot
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn program_subscribe_honours_finalized_commitment() {
+        use jsonrpc_core::futures::StreamExt;
+        use solana_commitment_config::CommitmentConfig;
+
+        let setup = crate::tests::helpers::TestSetup::new(crate::rpc::minimal::SurfpoolMinimalRpc);
+        let locker = setup.context.svm_locker.clone();
+        let rpc = test_ws_rpc();
+        let program_id = Pubkey::new_unique();
+        let account_pubkey = Pubkey::new_unique();
+        let (subscriber, _id_rx, mut notifications) = Subscriber::new_test("programSubscribe");
+        rpc.program_subscribe(
+            Some(SurfpoolWebsocketMeta::new(setup.context.clone(), None)),
+            subscriber,
+            program_id.to_string(),
+            Some(RpcProgramSubscribeConfig {
+                commitment: Some(CommitmentConfig::finalized()),
+                encoding: None,
+                filters: None,
+            }),
+        );
+        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+        let finalized_slot =
+            locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()));
+        locker
+            .with_svm_writer(|svm| {
+                svm.set_account(
+                    &account_pubkey,
+                    solana_account::Account {
+                        lamports: 1_000_000,
+                        owner: program_id,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        let update_slot = locker.get_latest_absolute_slot();
+        assert!(update_slot > finalized_slot);
+        let early = tokio::time::timeout(
+            tokio::time::Duration::from_millis(300),
+            notifications.next(),
+        )
+        .await;
+        assert!(
+            early.is_err(),
+            "finalized programSubscribe delivered an update for slot {update_slot} while finalized is {finalized_slot}"
+        );
+        let mut confirmed = 0;
+        while locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()))
+            < update_slot
+        {
+            locker.confirm_current_block(&None).await.unwrap();
+            confirmed += 1;
+            assert!(confirmed <= 64, "update slot never finalized");
+        }
+        let notification =
+            tokio::time::timeout(tokio::time::Duration::from_secs(5), notifications.next())
+                .await
+                .expect("finalized programSubscribe should deliver after the slot finalizes")
+                .unwrap();
+        let notification: serde_json::Value = serde_json::from_str(&notification).unwrap();
+        assert_eq!(
+            notification["params"]["result"]["context"]["slot"],
+            update_slot
+        );
     }
 }
