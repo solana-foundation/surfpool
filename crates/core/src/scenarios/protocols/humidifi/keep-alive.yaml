@@ -1,5 +1,5 @@
 protocol: HumidiFi
-version: v8
+version: v9
 account_type: MarketState
 
 raw_layout: true

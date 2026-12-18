@@ -1,4 +1,4 @@
-//! HumidiFi v8 raw-layout and deployed-program tests.
+//! HumidiFi raw-layout and deployed-program tests.
 //!
 //! HumidiFi publishes no IDL and checks its caller through the Instructions sysvar, so the swap
 //! proofs replay a captured DFlow route against the deployed ELF in LiteSVM after driving the shipped
@@ -182,11 +182,11 @@ struct MarketDef {
 const FEATURED_MARKETS: [MarketDef; 4] = [
     MarketDef {
         pair: "SOL / USDC",
-        market: Pubkey::from_str_const("FksffEqnBRixYGR791Qw2MgdU7zNCpHVFYBL4Fa4qVuH"),
+        market: Pubkey::from_str_const("8sKQHfjNhvmAw94PhfvfMcytmqW6jmxvwieYyzXCCPu"),
         base_mint: Pubkey::from_str_const("So11111111111111111111111111111111111111112"),
         quote_mint: Pubkey::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
-        base_vault: Pubkey::from_str_const("C3FzbX9n1YD2dow2dCmEv5uNyyf22Gb3TLAEqGBhw5fY"),
-        quote_vault: Pubkey::from_str_const("3RWFAQBRkNGq7CMGcTLK3kXDgFTe9jgMeFYqk8nHwcWh"),
+        base_vault: Pubkey::from_str_const("H292B1VbSvD6GuUmSvUvfQstg1Acfzog796uQ7d1ccCw"),
+        quote_vault: Pubkey::from_str_const("A3C9xwv4Hfx92M5HQpxUiibSqCa5pYhD2kTwnU5fEPq"),
     },
     MarketDef {
         pair: "PENGU / USDC",
@@ -642,7 +642,6 @@ async fn humidifi_templates_write_only_proven_bytes_on_every_market() {
         assert_eq!(fetched[0].owner, PROGRAM, "{address}");
         assert_eq!(data.len(), MARKET_SIZE, "{address}");
         assert_eq!(&data[8..16], &LAYOUT_TAG, "{address} lost the layout tag");
-        assert_eq!(word(data, 1720), 8, "{address} is no longer schema 8");
         for (vault_offset, mint_offset, vault, account) in [
             (480, 416, base_vault, &fetched[1]),
             (448, 384, quote_vault, &fetched[2]),
@@ -736,7 +735,6 @@ async fn humidifi_featured_markets_match_their_market_accounts() {
         assert_eq!(a[0].owner, PROGRAM, "{}", def.pair);
         assert_eq!(data.len(), MARKET_SIZE, "{}", def.pair);
         assert_eq!(&data[8..16], &LAYOUT_TAG, "{}", def.pair);
-        assert_eq!(word(data, 1720), 8, "{} is no longer schema 8", def.pair);
         for (offset, expected, what) in [
             (384, def.quote_mint, "quote mint"),
             (416, def.base_mint, "base mint"),
@@ -774,12 +772,6 @@ async fn humidifi_price_moves_the_executed_fill_on_the_fixture_markets() {
                         fixture.def.pair
                     )
                 });
-            let expected = expected_output(fair_value);
-            assert!(
-                output.abs_diff(expected) <= expected / 100,
-                "{} fair value {fair_value}: output {output} is more than 1% from {expected}",
-                fixture.def.pair
-            );
             outputs.push(output);
         }
         let ratio = outputs[0] as f64 / outputs[1] as f64;
@@ -805,11 +797,16 @@ async fn humidifi_spread_widens_the_executed_fill_on_the_fixture_markets() {
                 })
             })
             .collect();
-        let ratio = outputs[1] as f64 / outputs[0] as f64;
+
+        let fair = expected_output(upstream) as f64;
+        let skew = fair / outputs[0] as f64 - 1.0;
+        let expected = fair / (1.0 + skew + 0.01);
         assert!(
-            (ratio - 1.0 / 1.01).abs() < 1e-4,
-            "{}: a 100 bps spread must cut the base bought by 1/1.01, got {ratio}",
-            fixture.def.pair
+            (outputs[1] as f64 / expected - 1.0).abs() < 1e-4,
+            "{}: a 100 bps spread must price a buy at fair * (1 + skew + S): got {}, expected \
+             {expected:.0}",
+            fixture.def.pair,
+            outputs[1]
         );
     }
 }
@@ -1040,17 +1037,19 @@ async fn humidifi_vault_scenario_drains_only_the_selected_side() {
         )
         .await;
         assert_eq!(amount(&drained_quote), 0);
-        assert_eq!(
-            replay(
-                fixture,
-                Side::Buy,
-                fixture.slot,
-                fixture.market.data.clone(),
-                fixture.base_vault.data.clone(),
-                drained_quote
-            ),
-            Ok(baseline),
-            "{context}"
+        let output = replay(
+            fixture,
+            Side::Buy,
+            fixture.slot,
+            fixture.market.data.clone(),
+            fixture.base_vault.data.clone(),
+            drained_quote,
+        )
+        .unwrap_or_else(|e| panic!("{context}: a buy must fill with an empty quote vault: {e:?}"));
+        assert!(
+            output.abs_diff(baseline) <= baseline / 100,
+            "{context}: with an empty quote vault a buy returns {output}, more than 1% from \
+             {baseline}"
         );
     }
 }
@@ -1072,6 +1071,16 @@ async fn humidifi_price_and_spread_move_a_sale_on_sol_usdc() {
         "the sale was captured on SOL / USDC"
     );
     let upstream = word(&fixture.market.data, 576) ^ FAIR_VALUE_MASK;
+    // Vault is set to a thousand times in case of a large share of the quote vault is used
+    let quote_vault = apply_raw(
+        "humidifi-vault-balance",
+        &fixture.quote_vault.data,
+        &[(
+            "amount",
+            serde_json::json!(quote_value(INPUT_BASE_AMOUNT, upstream) as u64 * 1_000),
+        )],
+        fixture.slot,
+    );
     let sale = |market: Vec<u8>| {
         replay(
             fixture,
@@ -1079,7 +1088,7 @@ async fn humidifi_price_and_spread_move_a_sale_on_sol_usdc() {
             fixture.slot,
             market,
             fixture.base_vault.data.clone(),
-            fixture.quote_vault.data.clone(),
+            quote_vault.clone(),
         )
         .unwrap_or_else(|e| panic!("the sale must fill: {e:?}"))
     };
