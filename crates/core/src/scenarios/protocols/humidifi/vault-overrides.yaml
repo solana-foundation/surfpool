@@ -1,6 +1,6 @@
 protocol: HumidiFi
 # HumidiFi ships no program semver; these vaults belong to schema-8 and schema-9 market accounts.
-version: v8
+version: v9
 account_type: TokenAccount
 
 raw_layout: true
@@ -65,14 +65,14 @@ templates:
       4. Put the market address in `market`. Surfpool keeps that market's quote current, so the
          swap being tested is priced instead of rejected as stale.
 
-      The input-side vault only receives tokens, so lowering it leaves that direction's output
-      unchanged.
+      The input-side vault only receives tokens, so lowering it does not block that direction.
+      The output can move by a few basis points, because the inventory skew depends on both vault
+      balances.
 
-      Most markets price against their payout inventory: there a thin payout vault that can still
-      settle cuts the quoted output drastically. A market that stores no inventory curve, such as
-      SOL / USDC, keeps its price until the vault cannot pay, so do not promise a smaller quote
-      there. An empty payout vault rejects the swap, usually with HumidiFi custom error 49 (0x31);
-      some markets leave it to the token transfer, which fails with the token program's
+      HumidiFi prices against its payout inventory: a thin payout vault that can still settle cuts
+      the quoted output, by a percent or two on some markets and to a small fraction on others. An
+      empty payout vault rejects the swap, usually with HumidiFi custom error 49 (0x31); some
+      markets leave it to the token transfer, which fails with the token program's
       InsufficientFunds (custom error 1). Emptying both vaults rejects every swap with custom error
       310 (0x136).
       This does not set the mid-price; use humidifi-price for that.

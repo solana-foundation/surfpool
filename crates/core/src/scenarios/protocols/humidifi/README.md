@@ -6,9 +6,8 @@ quote current on its own once a scenario overrides a market.
 
 HumidiFi publishes no IDL. Every market word it reads is stored XORed with a fixed per-offset key,
 so the templates write through raw offsets with `u64_xor` encodings; the values you pass stay
-plaintext. Program `9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp`, schema-8 and schema-9 market
-accounts (1728 bytes, version word 8 or 9 at offset 1720); the templates write the same offsets on
-both.
+plaintext. The program is `9H6tua7jkLhdm3w8BvgpTn5LZNU7g4ZynDmCiNN3q6Rp`. The templates support
+market accounts of schema version 8 and schema version 9.
 
 ## Template index
 
@@ -132,8 +131,7 @@ undo the swap and manufacture or erase inventory.
 
 1. In `humidifi-vault-balance`, choose the base vault to block users buying the base token, or the
    quote vault to block users selling it.
-2. Lower the balance to `0`. On a market that prices against its inventory, a thin amount shows the
-   quote shrinking first.
+2. Lower the balance to `0`, or to a thin amount to watch the quote shrink first.
 3. Apply it once, then confirm the affected direction fails and the opposite direction still fills.
 
 # Recipes
@@ -146,9 +144,13 @@ fair_value: "58546795155816"      # SOL/USDC at 208 with 9/6 decimals
 ```
 
 Raising `fair_value` makes the base token more expensive, so a quote-to-base swap returns
-proportionally less base. A buy fills within 1% of the price-implied output at the stored and at
-a doubled fair value. Pass the value as a string; it can
-exceed what a JSON number holds exactly.
+proportionally less base. Doubling `fair_value` halves the amount of base a buy receives.
+
+The executed price differs slightly from the fair value. HumidiFi adds the market's spread and an
+inventory skew to it. The inventory skew is a price adjustment that depends on the balances of the
+market's two vaults.
+
+Pass the value as a string; it can exceed what a JSON number holds exactly.
 
 ## Set a fixed spread
 
@@ -163,10 +165,8 @@ tier_3_spread: "0"
 HumidiFi widens each side by S basis points: a buy pays `fair × (1 + S/10000)` and a sell
 receives `fair / (1 + S/10000)`. S is `spread / 1000` plus the spread of the size tier the trade
 falls in; the market sets its tiers by quote notional. The maker republishes `spread` with every
-quote upstream, while the local VM keeps the value it fetched until an override changes it. With
-the tiers at 0, every trade size prices at the set spread on both sides, apart from about 1 bp of
-inventory skew. A Jupiter swap in the local VM also pays HumidiFi's fallback spread (see
-Troubleshooting).
+quote upstream, while the local VM keeps the value it fetched until an override changes it.
+A Jupiter swap in the local VM also pays HumidiFi's fallback spread (see Troubleshooting).
 
 ## How the quote ages
 
@@ -183,11 +183,14 @@ amount:  0
 ```
 
 The base vault pays quote-to-base swaps, the quote vault pays base-to-quote swaps. Lowering the
-input-side vault leaves that direction unchanged. A thin payout vault still settles. On a market
-that prices against its inventory it quotes much less: on PENGU / USDC and WET / USDC, at 0.5% of
-the stored base inventory a buy returns roughly a thousandth of its output. A market that stores no
-inventory curve keeps its price until the vault cannot pay; SOL / USDC is one. This is not an AMM
-reserve formula; use `humidifi-price` to move the mid.
+input-side vault does not block that direction. The price can move by a few basis points, because
+the inventory skew depends on both vault balances.
+
+A payout vault with a low balance still settles swaps, but at a worse price, because HumidiFi
+prices each swap against the inventory of the vault that pays it. The size of this effect is
+configured per market.
+
+This is not an AMM reserve formula; use `humidifi-price` to move the mid.
 
 # Troubleshooting
 

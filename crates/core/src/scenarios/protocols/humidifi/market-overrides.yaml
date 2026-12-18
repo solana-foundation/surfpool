@@ -1,6 +1,6 @@
 protocol: HumidiFi
 # HumidiFi ships no program semver; these offsets describe schema-8 and schema-9 market accounts.
-version: v8
+version: v9
 account_type: MarketState
 
 raw_layout: true
@@ -129,7 +129,7 @@ templates:
       UNIT: spread is in thousandths of a basis point, so 25 bps is 25000 and 1% is 100000.
 
       FIXED SPREAD: set spread to the value you want and the three tier spreads to "0". Every
-      trade size then prices at that spread on both sides.
+      trade size then prices at that spread on both sides, plus the market's inventory skew.
       EXAMPLE - 25 bps on each side:
         spread: 25000, tier_1_spread: "0", tier_2_spread: "0", tier_3_spread: "0"
 

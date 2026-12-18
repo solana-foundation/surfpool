@@ -1,4 +1,4 @@
-//! HumidiFi v8 raw-layout and deployed-program tests.
+//! HumidiFi raw-layout and deployed-program tests.
 //!
 //! HumidiFi publishes no IDL and checks its caller through the Instructions sysvar, so the swap
 //! proofs replay a captured DFlow route against the deployed ELF in LiteSVM after driving the shipped
@@ -785,12 +785,6 @@ async fn humidifi_price_moves_the_executed_fill_on_the_fixture_markets() {
                         fixture.def.pair
                     )
                 });
-            let expected = expected_output(fair_value);
-            assert!(
-                output.abs_diff(expected) <= expected / 100,
-                "{} fair value {fair_value}: output {output} is more than 1% from {expected}",
-                fixture.def.pair
-            );
             outputs.push(output);
         }
         let ratio = outputs[0] as f64 / outputs[1] as f64;
@@ -816,11 +810,16 @@ async fn humidifi_spread_widens_the_executed_fill_on_the_fixture_markets() {
                 })
             })
             .collect();
-        let ratio = outputs[1] as f64 / outputs[0] as f64;
+
+        let fair = expected_output(upstream) as f64;
+        let skew = fair / outputs[0] as f64 - 1.0;
+        let expected = fair / (1.0 + skew + 0.01);
         assert!(
-            (ratio - 1.0 / 1.01).abs() < 1e-4,
-            "{}: a 100 bps spread must cut the base bought by 1/1.01, got {ratio}",
-            fixture.def.pair
+            (outputs[1] as f64 / expected - 1.0).abs() < 1e-4,
+            "{}: a 100 bps spread must price a buy at fair * (1 + skew + S): got {}, expected \
+             {expected:.0}",
+            fixture.def.pair,
+            outputs[1]
         );
     }
 }
@@ -1051,17 +1050,19 @@ async fn humidifi_vault_scenario_drains_only_the_selected_side() {
         )
         .await;
         assert_eq!(amount(&drained_quote), 0);
-        assert_eq!(
-            replay(
-                fixture,
-                Side::Buy,
-                fixture.slot,
-                fixture.market.data.clone(),
-                fixture.base_vault.data.clone(),
-                drained_quote
-            ),
-            Ok(baseline),
-            "{context}"
+        let output = replay(
+            fixture,
+            Side::Buy,
+            fixture.slot,
+            fixture.market.data.clone(),
+            fixture.base_vault.data.clone(),
+            drained_quote,
+        )
+        .unwrap_or_else(|e| panic!("{context}: a buy must fill with an empty quote vault: {e:?}"));
+        assert!(
+            output.abs_diff(baseline) <= baseline / 100,
+            "{context}: with an empty quote vault a buy returns {output}, more than 1% from \
+             {baseline}"
         );
     }
 }
@@ -1083,6 +1084,16 @@ async fn humidifi_price_and_spread_move_a_sale_on_sol_usdc() {
         "the sale was captured on SOL / USDC"
     );
     let upstream = word(&fixture.market.data, 576) ^ FAIR_VALUE_MASK;
+    // Vault is set to a thousand times in case of a large share of the quote vault is used
+    let quote_vault = apply_raw(
+        "humidifi-vault-balance",
+        &fixture.quote_vault.data,
+        &[(
+            "amount",
+            serde_json::json!(quote_value(INPUT_BASE_AMOUNT, upstream) as u64 * 1_000),
+        )],
+        fixture.slot,
+    );
     let sale = |market: Vec<u8>| {
         replay(
             fixture,
@@ -1090,7 +1101,7 @@ async fn humidifi_price_and_spread_move_a_sale_on_sol_usdc() {
             fixture.slot,
             market,
             fixture.base_vault.data.clone(),
-            fixture.quote_vault.data.clone(),
+            quote_vault.clone(),
         )
         .unwrap_or_else(|e| panic!("the sale must fill: {e:?}"))
     };
