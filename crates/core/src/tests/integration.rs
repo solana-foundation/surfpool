@@ -9473,6 +9473,80 @@ async fn test_ws_logs_subscribe_failed_transaction(test_type: TestType) {
     );
 }
 
+/// Agave's logs notifications carry the transaction's error at every commitment, not only at
+/// processed, so a failed transaction must not read as a success once it is confirmed.
+#[test_case(TestType::sqlite(); "with on-disk sqlite db")]
+#[test_case(TestType::in_memory(); "with in-memory sqlite db")]
+#[test_case(TestType::no_db(); "with no db")]
+#[cfg_attr(feature = "postgres", test_case(TestType::postgres(); "with postgres db"))]
+#[tokio::test(flavor = "multi_thread")]
+async fn test_ws_logs_subscribe_failed_transaction_keeps_error_once_confirmed(test_type: TestType) {
+    use crossbeam_channel::unbounded;
+    use solana_client::rpc_config::RpcTransactionLogsFilter;
+    use solana_commitment_config::CommitmentLevel;
+    use solana_instruction::error::InstructionError;
+    use solana_system_interface::instruction as system_instruction;
+    use solana_transaction_error::TransactionError;
+
+    let (svm_instance, _simnet_events_rx, _geyser_events_rx) = test_type.initialize_svm();
+    let svm_locker = SurfnetSvmLocker::new(svm_instance);
+
+    let payer = Keypair::new();
+    let recipient = Pubkey::new_unique();
+    svm_locker
+        .airdrop(&payer.pubkey(), LAMPORTS_PER_SOL)
+        .unwrap()
+        .unwrap();
+
+    // Only the failing transfer mentions the recipient; the airdrop is confirmed alongside it.
+    let mentions = RpcTransactionLogsFilter::Mentions(vec![recipient.to_string()]);
+    let confirmed_rx =
+        svm_locker.subscribe_for_logs_updates(&CommitmentLevel::Confirmed, &mentions);
+    let finalized_rx =
+        svm_locker.subscribe_for_logs_updates(&CommitmentLevel::Finalized, &mentions);
+
+    // Skip preflight so the transfer lands in a block and fails there: the payer holds 1 SOL.
+    let recent_blockhash = svm_locker.with_svm_reader(|svm| svm.latest_blockhash());
+    let transfer_ix =
+        system_instruction::transfer(&payer.pubkey(), &recipient, LAMPORTS_PER_SOL * 2);
+    let tx = Transaction::new_signed_with_payer(
+        &[transfer_ix],
+        Some(&payer.pubkey()),
+        &[&payer],
+        recent_blockhash,
+    );
+    let signature = tx.signatures[0];
+    let (status_tx, _status_rx) = unbounded();
+    let _ = svm_locker
+        .process_transaction(
+            &None,
+            VersionedTransaction::from(tx),
+            status_tx,
+            true,
+            false,
+        )
+        .await;
+
+    let depth = svm_locker.with_svm_reader(|svm| svm.finalization_slot_threshold());
+    for _ in 0..depth {
+        svm_locker.confirm_current_block(&None).await.unwrap();
+    }
+
+    // The System program's `ResultWithNegativeLamports`.
+    let expected_err = TransactionError::InstructionError(0, InstructionError::Custom(1));
+    for (commitment, rx) in [("confirmed", confirmed_rx), ("finalized", finalized_rx)] {
+        let (_slot, logs_response) = rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("should receive {commitment} logs"));
+        assert_eq!(logs_response.signature, signature.to_string());
+        assert_eq!(
+            logs_response.err,
+            Some(expected_err.clone().into()),
+            "{commitment} logs should report the transaction's error"
+        );
+    }
+}
+
 #[test_case(TestType::sqlite(); "with on-disk sqlite db")]
 #[test_case(TestType::in_memory(); "with in-memory sqlite db")]
 #[test_case(TestType::no_db(); "with no db")]
