@@ -1586,6 +1586,12 @@ impl Rpc for SurfpoolWsRpc {
                         pending.clear();
                         network_generation = current_generation;
                     }
+                    let latest_slot =
+                        svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
+                    if update.0 > latest_slot {
+                        // An update sent before a network reset can still be in the channel.
+                        continue;
+                    }
                     if pending.back().is_some_and(|(slot, _)| *slot == update.0) {
                         if let Some(back) = pending.back_mut() {
                             *back = update;
@@ -2004,6 +2010,12 @@ impl Rpc for SurfpoolWsRpc {
                     if current_generation != network_generation {
                         pending.clear();
                         network_generation = current_generation;
+                    }
+                    let latest_slot =
+                        svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
+                    if update.0 > latest_slot {
+                        // An update sent before a network reset can still be in the channel.
+                        continue;
                     }
                     let same_account_same_slot = pending.back().is_some_and(|(slot, keyed)| {
                         *slot == update.0 && keyed.pubkey == update.1.pubkey
