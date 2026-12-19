@@ -2314,12 +2314,6 @@ impl Full for SurfpoolFullRpc {
             commitment: CommitmentLevel::Processed,
         });
 
-        if limit == 0 {
-            return Box::pin(
-                async move { Err(Error::invalid_params("Limit must be greater than 0")) },
-            );
-        }
-
         const MAX_LIMIT: usize = 500_000;
         if limit > MAX_LIMIT {
             return Box::pin(async move {
@@ -6719,6 +6713,21 @@ mod tests {
             .unwrap();
 
         assert_eq!(result, vec![100, 101, 102, 103, 104]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_blocks_with_limit_zero() {
+        let setup = TestSetup::new(SurfpoolFullRpc);
+
+        insert_test_blocks(&setup, 100..=110);
+
+        let result = setup
+            .rpc
+            .get_blocks_with_limit(Some(setup.context.clone()), 100, 0, None)
+            .await
+            .expect("Agave returns an empty list for a zero limit");
+
+        assert!(result.is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

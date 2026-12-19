@@ -401,6 +401,9 @@ impl BankData for SurfpoolBankDataRpc {
         data_len: usize,
         _commitment: Option<CommitmentConfig>,
     ) -> Result<u64> {
+        if data_len as u64 > solana_system_interface::MAX_PERMITTED_DATA_LENGTH {
+            return Err(jsonrpc_core::Error::invalid_request());
+        }
         meta.with_svm_reader(move |svm_reader| {
             svm_reader
                 .inner
@@ -731,6 +734,22 @@ mod tests {
             .unwrap();
 
         assert_eq!(rent, 650_240);
+    }
+
+    #[test]
+    fn test_get_minimum_balance_for_rent_exemption_rejects_oversized_account() {
+        let setup = TestSetup::new(SurfpoolBankDataRpc);
+        let err = setup
+            .rpc
+            .get_minimum_balance_for_rent_exemption(
+                Some(setup.context),
+                solana_system_interface::MAX_PERMITTED_DATA_LENGTH as usize + 1,
+                None,
+            )
+            .expect_err("Agave rejects data above MAX_PERMITTED_DATA_LENGTH");
+
+        assert_eq!(err.code, jsonrpc_core::ErrorCode::InvalidRequest);
+        assert_eq!(err.message, "Invalid request");
     }
 
     #[tokio::test(flavor = "multi_thread")]
