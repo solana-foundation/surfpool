@@ -590,6 +590,8 @@ pub trait Full {
     /// # Notes
     /// - Airdrop requests are commonly used for testing or initializing accounts in the development environment.
     ///   This is not typically used in a production environment where real funds are at stake.
+    /// - Geyser plugins get a synthetic transfer transaction for the airdrop, but no account update
+    ///   for the recipient. WebSocket `accountSubscribe` subscribers are notified.
     ///
     /// # See Also
     /// - `getBalance`

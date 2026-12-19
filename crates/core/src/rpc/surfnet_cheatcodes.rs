@@ -209,6 +209,9 @@ pub trait SurfnetCheatcodes {
     /// This method is designed to help developers set or modify account properties within Surfpool.
     /// Developers can quickly test or update account attributes, such as lamports, program ownership, and executable status.
     ///
+    /// The account is written directly, without a transaction, so Geyser plugins get no account
+    /// update for it. WebSocket `accountSubscribe` and `programSubscribe` subscribers are notified.
+    ///
     /// # See Also
     /// - `getAccount`, `getAccountInfo`, `getAccountBalance`
     #[rpc(meta, name = "surfnet_setAccount")]
@@ -398,6 +401,9 @@ pub trait SurfnetCheatcodes {
     /// # Notes
     /// This method is designed to help developers quickly test or modify token account properties in Surfpool.
     /// Developers can update attributes such as token amounts, delegates, and authorities for specific token accounts.
+    ///
+    /// The token account is written directly, without a transaction, so Geyser plugins get no
+    /// account update for it. WebSocket `accountSubscribe` and `programSubscribe` subscribers are notified.
     ///
     /// # See Also
     /// - `getTokenAccountInfo`, `getTokenAccountBalance`, `getTokenAccountDelegate`
