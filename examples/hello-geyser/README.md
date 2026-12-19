@@ -22,8 +22,9 @@ Most cheatcodes write to the surfnet state directly, without a transaction, so t
 | `requestAirdrop` | A synthetic transfer transaction (`notify_transaction_for_bank`). No account update is sent for the recipient. |
 | `surfnet_setAccount`, `surfnet_setTokenAccount`, `surfnet_setMint` | None |
 | `surfnet_cloneProgramAccount`, `surfnet_setProgramAuthority`, `surfnet_writeProgram` | None |
-| `surfnet_resetAccount`, `surfnet_resetNetwork` | None |
-| Account overrides from `surfnet_registerScenario` | An account update for each overridden account, in the slot where the override is applied |
+| `surfnet_resetAccount` | None |
+| `surfnet_resetNetwork` | Account updates for `Clock` and `SlotHashes`, plus a slot-status notification. No account updates are sent for removed accounts. |
+| Account overrides from `surfnet_registerScenario` | An account update for each account the override changes, in the slot where the override is applied. Unchanged accounts send no update. |
 
 The accounts written by `requestAirdrop`, `surfnet_setAccount`, `surfnet_setTokenAccount` and `surfnet_setMint` are still sent to WebSocket `accountSubscribe` and `programSubscribe` subscribers.
 
