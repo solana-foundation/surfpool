@@ -4300,7 +4300,7 @@ impl SurfnetSvmLocker {
         &self,
         commitment_level: &CommitmentLevel,
         filter: &RpcTransactionLogsFilter,
-    ) -> Receiver<(Slot, RpcLogsResponse)> {
+    ) -> Arc<Receiver<(Slot, RpcLogsResponse)>> {
         self.with_svm_writer(|svm_writer| {
             svm_writer.subscribe_for_logs_updates(commitment_level, filter)
         })
