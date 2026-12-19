@@ -2336,6 +2336,9 @@ impl Full for SurfpoolFullRpc {
             let committed_latest_slot = svm_locker
                 .read_slot(Some(commitment), config.min_context_slot)?
                 .slot();
+            if limit == 0 {
+                return Ok(vec![]);
+            }
             let genesis_slot = svm_locker.with_svm_reader(|svm| svm.genesis_slot);
 
             // With sparse block storage, all slots from genesis_slot onwards are valid
