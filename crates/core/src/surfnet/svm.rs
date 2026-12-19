@@ -636,6 +636,8 @@ pub struct SurfnetSvm {
     /// Signalled after subscription notifications are sent, so WebSocket tasks can wait for
     /// them instead of polling their channels.
     pub(crate) subscription_wake: Arc<tokio::sync::Notify>,
+    /// Incremented on every network reset so subscriptions can drop updates from the old run.
+    network_generation: u64,
     pub updated_at: u64,
     pub slot_time: u64,
     pub start_time: SystemTime,
@@ -1026,6 +1028,7 @@ impl SurfnetSvm {
             block_subscriptions: Vec::new(),
             snapshot_subscriptions: Vec::new(),
             subscription_wake: Arc::default(),
+            network_generation: self.network_generation,
 
             updated_at: self.updated_at,
             slot_time: self.slot_time,
@@ -1477,6 +1480,7 @@ impl SurfnetSvm {
             block_subscriptions: Vec::new(),
             snapshot_subscriptions: Vec::new(),
             subscription_wake: Arc::default(),
+            network_generation: 0,
             updated_at,
             slot_time: config.slot_time,
             start_time: SystemTime::now(),
@@ -2672,11 +2676,16 @@ impl SurfnetSvm {
         Ok(())
     }
 
+    pub fn network_generation(&self) -> u64 {
+        self.network_generation
+    }
+
     pub fn reset_network(
         &mut self,
         epoch_info: EpochInfo,
         epoch_schedule: EpochSchedule,
     ) -> SurfpoolResult<()> {
+        self.network_generation = self.network_generation.wrapping_add(1);
         // A fresh LiteSVM starts LastRestartSlot at 0; keep the one loaded from the datasource.
         let last_restart_slot = self
             .inner

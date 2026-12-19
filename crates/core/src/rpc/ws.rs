@@ -1557,7 +1557,8 @@ impl Rpc for SurfpoolWsRpc {
             let wake = svm_locker.subscription_wake();
             // Queue updates below the requested commitment until that commitment is met.
             let mut pending: VecDeque<(Slot, UiAccount)> = VecDeque::new();
-            let mut last_seen_slot: Slot = 0;
+            let mut network_generation =
+                svm_locker.with_svm_reader(|svm| svm.network_generation());
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1570,16 +1571,21 @@ impl Rpc for SurfpoolWsRpc {
                     break;
                 }
 
-                let latest_slot =
-                    svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
-                if latest_slot < last_seen_slot {
-                    // A network reset moved the slot backwards. Drop updates from the old run,
-                    // but keep any update already received from the new run.
-                    pending.retain(|(slot, _)| *slot <= latest_slot);
+                let current_generation =
+                    svm_locker.with_svm_reader(|svm| svm.network_generation());
+                if current_generation != network_generation {
+                    // A network reset started a new run. Drop updates from the old run.
+                    pending.clear();
+                    network_generation = current_generation;
                 }
-                last_seen_slot = latest_slot;
 
                 if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
+                    let current_generation =
+                        svm_locker.with_svm_reader(|svm| svm.network_generation());
+                    if current_generation != network_generation {
+                        pending.clear();
+                        network_generation = current_generation;
+                    }
                     if pending.back().is_some_and(|(slot, _)| *slot == update.0) {
                         if let Some(back) = pending.back_mut() {
                             *back = update;
@@ -1970,7 +1976,8 @@ impl Rpc for SurfpoolWsRpc {
             let wake = svm_locker.subscription_wake();
             // Queue updates below the requested commitment until that commitment is met.
             let mut pending: VecDeque<(Slot, RpcKeyedAccount)> = VecDeque::new();
-            let mut last_seen_slot: Slot = 0;
+            let mut network_generation =
+                svm_locker.with_svm_reader(|svm| svm.network_generation());
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1983,16 +1990,21 @@ impl Rpc for SurfpoolWsRpc {
                     break;
                 }
 
-                let latest_slot =
-                    svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
-                if latest_slot < last_seen_slot {
-                    // A network reset moved the slot backwards. Drop updates from the old run,
-                    // but keep any update already received from the new run.
-                    pending.retain(|(slot, _)| *slot <= latest_slot);
+                let current_generation =
+                    svm_locker.with_svm_reader(|svm| svm.network_generation());
+                if current_generation != network_generation {
+                    // A network reset started a new run. Drop updates from the old run.
+                    pending.clear();
+                    network_generation = current_generation;
                 }
-                last_seen_slot = latest_slot;
 
                 if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
+                    let current_generation =
+                        svm_locker.with_svm_reader(|svm| svm.network_generation());
+                    if current_generation != network_generation {
+                        pending.clear();
+                        network_generation = current_generation;
+                    }
                     let same_account_same_slot = pending.back().is_some_and(|(slot, keyed)| {
                         *slot == update.0 && keyed.pubkey == update.1.pubkey
                     });
