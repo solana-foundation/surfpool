@@ -44,6 +44,9 @@ use crate::{
 /// subscription is still active.
 const SUBSCRIPTION_RECHECK: Duration = Duration::from_millis(50);
 
+/// Most updates one subscription keeps while it waits for its commitment slot.
+const MAX_PENDING_UPDATES: usize = 1024;
+
 /// `try_recv`, after waiting up to `timeout` for the SVM to signal `wake` if the channel is empty
 /// (or for `timeout` if it is disconnected, as the polling loops did).
 async fn recv_within<T>(
@@ -1554,6 +1557,7 @@ impl Rpc for SurfpoolWsRpc {
             let wake = svm_locker.subscription_wake();
             // Queue updates below the requested commitment until that commitment is met.
             let mut pending: VecDeque<(Slot, UiAccount)> = VecDeque::new();
+            let mut last_seen_slot: Slot = 0;
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1566,8 +1570,28 @@ impl Rpc for SurfpoolWsRpc {
                     break;
                 }
 
+                let latest_slot =
+                    svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
+                if latest_slot < last_seen_slot {
+                    // A network reset moved the slot backwards. Drop updates from the old run.
+                    pending.clear();
+                }
+                last_seen_slot = latest_slot;
+
                 if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
-                    pending.push_back(update);
+                    if pending.back().is_some_and(|(slot, _)| *slot == update.0) {
+                        if let Some(back) = pending.back_mut() {
+                            *back = update;
+                        }
+                    } else {
+                        if pending.len() >= MAX_PENDING_UPDATES {
+                            pending.pop_front();
+                            log::warn!(
+                                "Dropping the oldest waiting account update for subscription {sub_id:?} because the queue is full"
+                            );
+                        }
+                        pending.push_back(update);
+                    }
                 }
 
                 let committed_slot =
@@ -1934,6 +1958,7 @@ impl Rpc for SurfpoolWsRpc {
             let wake = svm_locker.subscription_wake();
             // Queue updates below the requested commitment until that commitment is met.
             let mut pending: VecDeque<(Slot, RpcKeyedAccount)> = VecDeque::new();
+            let mut last_seen_slot: Slot = 0;
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1946,8 +1971,31 @@ impl Rpc for SurfpoolWsRpc {
                     break;
                 }
 
+                let latest_slot =
+                    svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
+                if latest_slot < last_seen_slot {
+                    // A network reset moved the slot backwards. Drop updates from the old run.
+                    pending.clear();
+                }
+                last_seen_slot = latest_slot;
+
                 if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
-                    pending.push_back(update);
+                    let same_account_same_slot = pending.back().is_some_and(|(slot, keyed)| {
+                        *slot == update.0 && keyed.pubkey == update.1.pubkey
+                    });
+                    if same_account_same_slot {
+                        if let Some(back) = pending.back_mut() {
+                            *back = update;
+                        }
+                    } else {
+                        if pending.len() >= MAX_PENDING_UPDATES {
+                            pending.pop_front();
+                            log::warn!(
+                                "Dropping the oldest waiting program update for subscription {sub_id:?} because the queue is full"
+                            );
+                        }
+                        pending.push_back(update);
+                    }
                 }
 
                 let committed_slot =
@@ -2818,5 +2866,83 @@ mod tests {
                 expected_lamports
             );
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn account_subscribe_clears_waiting_updates_on_reset() {
+        use jsonrpc_core::futures::StreamExt;
+        use solana_commitment_config::CommitmentConfig;
+
+        let setup = crate::tests::helpers::TestSetup::new(crate::rpc::minimal::SurfpoolMinimalRpc);
+        let locker = setup.context.svm_locker.clone();
+        let rpc = test_ws_rpc();
+        let account_pubkey = Pubkey::new_unique();
+        let (subscriber, _id_rx, mut notifications) = Subscriber::new_test("accountSubscribe");
+        rpc.account_subscribe(
+            Some(SurfpoolWebsocketMeta::new(setup.context.clone(), None)),
+            subscriber,
+            account_pubkey.to_string(),
+            Some(RpcAccountSubscribeConfig {
+                commitment: Some(CommitmentConfig::finalized()),
+                encoding: None,
+            }),
+        );
+        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+        let finalized_slot =
+            locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()));
+        locker
+            .with_svm_writer(|svm| {
+                svm.set_account(
+                    &account_pubkey,
+                    solana_account::Account {
+                        lamports: 1_000_000,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        let stale_slot = locker.get_latest_absolute_slot();
+        assert!(stale_slot > finalized_slot);
+        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+
+        locker.reset_network(&None).await.unwrap();
+        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+
+        locker
+            .with_svm_writer(|svm| {
+                svm.set_account(
+                    &account_pubkey,
+                    solana_account::Account {
+                        lamports: 2_000_000,
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+        let fresh_slot = locker.get_latest_absolute_slot();
+        assert!(fresh_slot < stale_slot);
+
+        let mut confirmed = 0;
+        while locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()))
+            < fresh_slot
+        {
+            locker.confirm_current_block(&None).await.unwrap();
+            confirmed += 1;
+            assert!(confirmed <= 64, "fresh update slot never finalized");
+        }
+        let notification =
+            tokio::time::timeout(tokio::time::Duration::from_secs(5), notifications.next())
+                .await
+                .expect("fresh update should deliver after a network reset")
+                .unwrap();
+        let notification: serde_json::Value = serde_json::from_str(&notification).unwrap();
+        assert_eq!(
+            notification["params"]["result"]["context"]["slot"],
+            fresh_slot
+        );
+        assert_eq!(
+            notification["params"]["result"]["value"]["lamports"],
+            2_000_000
+        );
     }
 }
