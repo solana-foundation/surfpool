@@ -1702,6 +1702,7 @@ mod tests {
         let delegate = Pubkey::new_unique();
         let missing_mint = Pubkey::new_unique();
         let non_mint = Pubkey::new_unique();
+        let wrong_owner_mint = Pubkey::new_unique();
         let unknown_program = Pubkey::new_unique().to_string();
 
         setup.context.svm_locker.with_svm_writer(|svm_writer| {
@@ -1711,6 +1712,25 @@ mod tests {
                     Account {
                         lamports: 1,
                         data: vec![1, 2, 3],
+                        owner: Pubkey::new_unique(),
+                        executable: false,
+                        rent_epoch: 0,
+                    },
+                )
+                .unwrap();
+
+            let mut mint_data = [0u8; spl_token_interface::state::Mint::LEN];
+            spl_token_interface::state::Mint {
+                is_initialized: true,
+                ..Default::default()
+            }
+            .pack_into_slice(&mut mint_data);
+            svm_writer
+                .set_account(
+                    &wrong_owner_mint,
+                    Account {
+                        lamports: 1,
+                        data: mint_data.to_vec(),
                         owner: Pubkey::new_unique(),
                         executable: false,
                         rent_epoch: 0,
@@ -1744,6 +1764,18 @@ mod tests {
                 .await
                 .map(|_| ()),
             "Invalid param: Token mint could not be unpacked",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_largest_accounts(
+                    Some(setup.context.clone()),
+                    wrong_owner_mint.to_string(),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: not a Token mint",
         );
         check(
             setup
@@ -1787,6 +1819,19 @@ mod tests {
         check(
             setup
                 .rpc
+                .get_token_accounts_by_owner(
+                    Some(setup.context.clone()),
+                    owner.to_string(),
+                    RpcTokenAccountsFilter::Mint(wrong_owner_mint.to_string()),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: not a Token mint",
+        );
+        check(
+            setup
+                .rpc
                 .get_token_accounts_by_delegate(
                     Some(setup.context.clone()),
                     delegate.to_string(),
@@ -1814,7 +1859,7 @@ mod tests {
             setup
                 .rpc
                 .get_token_accounts_by_delegate(
-                    Some(setup.context),
+                    Some(setup.context.clone()),
                     delegate.to_string(),
                     RpcTokenAccountsFilter::Mint(non_mint.to_string()),
                     None,
@@ -1822,6 +1867,19 @@ mod tests {
                 .await
                 .map(|_| ()),
             "Invalid param: Token mint could not be unpacked",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_accounts_by_delegate(
+                    Some(setup.context),
+                    delegate.to_string(),
+                    RpcTokenAccountsFilter::Mint(wrong_owner_mint.to_string()),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: not a Token mint",
         );
     }
 
