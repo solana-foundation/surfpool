@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     str::FromStr,
     sync::{Arc, RwLock, atomic},
     time::Duration,
@@ -1552,8 +1552,8 @@ impl Rpc for SurfpoolWsRpc {
             // subscribe to account updates
             let rx = svm_locker.subscribe_for_account_updates(&pubkey, config.encoding);
             let wake = svm_locker.subscription_wake();
-            // Hold an update below the requested commitment until that commitment is met.
-            let mut pending: Option<(Slot, UiAccount)> = None;
+            // Queue updates below the requested commitment until that commitment is met.
+            let mut pending: VecDeque<(Slot, UiAccount)> = VecDeque::new();
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1567,35 +1567,33 @@ impl Rpc for SurfpoolWsRpc {
                 }
 
                 if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
-                    pending = Some(update);
+                    pending.push_back(update);
                 }
 
-                let Some((slot, _)) = pending.as_ref() else {
-                    continue;
-                };
-                let slot = *slot;
-                let ready =
-                    svm_locker.with_svm_reader(|svm| slot <= svm.slot_for_commitment(&commitment));
-                if !ready {
-                    continue;
-                }
-                let Some((slot, ui_account)) = pending.take() else {
-                    continue;
-                };
+                let committed_slot =
+                    svm_locker.with_svm_reader(|svm| svm.slot_for_commitment(&commitment));
+                while pending
+                    .front()
+                    .is_some_and(|(slot, _)| *slot <= committed_slot)
+                {
+                    let Some((slot, ui_account)) = pending.pop_front() else {
+                        break;
+                    };
 
-                let Ok(guard) = account_active.read() else {
-                    log::error!("Failed to acquire read lock on account_subscription_map");
-                    break;
-                };
+                    let Ok(guard) = account_active.read() else {
+                        log::error!("Failed to acquire read lock on account_subscription_map");
+                        return;
+                    };
 
-                let Some(sink) = guard.get(&sub_id) else {
-                    log::error!("Failed to get sink for subscription ID");
-                    break;
-                };
+                    let Some(sink) = guard.get(&sub_id) else {
+                        log::error!("Failed to get sink for subscription ID");
+                        return;
+                    };
 
-                if let Err(e) = sink.notify(Ok(notification(slot, ui_account))) {
-                    log::error!("Failed to notify client about account update: {e}");
-                    break;
+                    if let Err(e) = sink.notify(Ok(notification(slot, ui_account))) {
+                        log::error!("Failed to notify client about account update: {e}");
+                        return;
+                    }
                 }
             }
         });
@@ -1934,8 +1932,8 @@ impl Rpc for SurfpoolWsRpc {
                 config.filters,
             );
             let wake = svm_locker.subscription_wake();
-            // Hold an update below the requested commitment until that commitment is met.
-            let mut pending: Option<(Slot, RpcKeyedAccount)> = None;
+            // Queue updates below the requested commitment until that commitment is met.
+            let mut pending: VecDeque<(Slot, RpcKeyedAccount)> = VecDeque::new();
 
             loop {
                 // if the subscription has been removed, break the loop
@@ -1949,35 +1947,33 @@ impl Rpc for SurfpoolWsRpc {
                 }
 
                 if let Ok(update) = recv_within(&rx, &wake, SUBSCRIPTION_RECHECK).await {
-                    pending = Some(update);
+                    pending.push_back(update);
                 }
 
-                let Some((slot, _)) = pending.as_ref() else {
-                    continue;
-                };
-                let slot = *slot;
-                let ready =
-                    svm_locker.with_svm_reader(|svm| slot <= svm.slot_for_commitment(&commitment));
-                if !ready {
-                    continue;
-                }
-                let Some((slot, keyed_account)) = pending.take() else {
-                    continue;
-                };
+                let committed_slot =
+                    svm_locker.with_svm_reader(|svm| svm.slot_for_commitment(&commitment));
+                while pending
+                    .front()
+                    .is_some_and(|(slot, _)| *slot <= committed_slot)
+                {
+                    let Some((slot, keyed_account)) = pending.pop_front() else {
+                        break;
+                    };
 
-                let Ok(guard) = program_active.read() else {
-                    log::error!("Failed to acquire read lock on program_subscription_map");
-                    break;
-                };
+                    let Ok(guard) = program_active.read() else {
+                        log::error!("Failed to acquire read lock on program_subscription_map");
+                        return;
+                    };
 
-                let Some(sink) = guard.get(&sub_id) else {
-                    log::error!("Failed to get sink for subscription ID");
-                    break;
-                };
+                    let Some(sink) = guard.get(&sub_id) else {
+                        log::error!("Failed to get sink for subscription ID");
+                        return;
+                    };
 
-                if let Err(e) = sink.notify(Ok(notification(slot, keyed_account))) {
-                    log::error!("Failed to notify client about program account update: {e}");
-                    break;
+                    if let Err(e) = sink.notify(Ok(notification(slot, keyed_account))) {
+                        log::error!("Failed to notify client about program account update: {e}");
+                        return;
+                    }
                 }
             }
         });
@@ -2749,5 +2745,78 @@ mod tests {
             notification["params"]["result"]["context"]["slot"],
             update_slot
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn program_subscribe_queues_updates_below_commitment() {
+        use jsonrpc_core::futures::StreamExt;
+        use solana_commitment_config::CommitmentConfig;
+
+        let setup = crate::tests::helpers::TestSetup::new(crate::rpc::minimal::SurfpoolMinimalRpc);
+        let locker = setup.context.svm_locker.clone();
+        let rpc = test_ws_rpc();
+        let program_id = Pubkey::new_unique();
+        let (subscriber, _id_rx, mut notifications) = Subscriber::new_test("programSubscribe");
+        rpc.program_subscribe(
+            Some(SurfpoolWebsocketMeta::new(setup.context.clone(), None)),
+            subscriber,
+            program_id.to_string(),
+            Some(RpcProgramSubscribeConfig {
+                commitment: Some(CommitmentConfig::finalized()),
+                encoding: None,
+                filters: None,
+            }),
+        );
+        tokio::time::sleep(tokio::time::Duration::from_millis(200)).await;
+        let finalized_slot =
+            locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()));
+        for lamports in [1_000_000u64, 2_000_000u64] {
+            let account_pubkey = Pubkey::new_unique();
+            locker
+                .with_svm_writer(|svm| {
+                    svm.set_account(
+                        &account_pubkey,
+                        solana_account::Account {
+                            lamports,
+                            owner: program_id,
+                            ..Default::default()
+                        },
+                    )
+                })
+                .unwrap();
+        }
+        let update_slot = locker.get_latest_absolute_slot();
+        assert!(update_slot > finalized_slot);
+        let early = tokio::time::timeout(
+            tokio::time::Duration::from_millis(300),
+            notifications.next(),
+        )
+        .await;
+        assert!(
+            early.is_err(),
+            "finalized programSubscribe delivered an update before the slot finalized"
+        );
+
+        let mut confirmed = 0;
+        while locker.with_svm_reader(|svm| svm.slot_for_commitment(&CommitmentConfig::finalized()))
+            < update_slot
+        {
+            locker.confirm_current_block(&None).await.unwrap();
+            confirmed += 1;
+            assert!(confirmed <= 64, "update slot never finalized");
+        }
+
+        for expected_lamports in [1_000_000u64, 2_000_000u64] {
+            let notification =
+                tokio::time::timeout(tokio::time::Duration::from_secs(5), notifications.next())
+                    .await
+                    .expect("queued programSubscribe update should deliver after finalization")
+                    .unwrap();
+            let notification: serde_json::Value = serde_json::from_str(&notification).unwrap();
+            assert_eq!(
+                notification["params"]["result"]["value"]["account"]["lamports"],
+                expected_lamports
+            );
+        }
     }
 }
