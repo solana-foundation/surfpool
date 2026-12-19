@@ -1620,14 +1620,17 @@ impl Rpc for SurfpoolWsRpc {
 
                 let committed_slot =
                     svm_locker.with_svm_reader(|svm| svm.slot_for_commitment(&commitment));
-                while pending
-                    .front()
-                    .is_some_and(|(slot, _)| *slot <= committed_slot)
-                {
-                    let Some((slot, ui_account)) = pending.pop_front() else {
-                        break;
-                    };
-
+                let mut ready = Vec::new();
+                let mut still_waiting = VecDeque::new();
+                for entry in std::mem::take(&mut pending) {
+                    if entry.0 <= committed_slot {
+                        ready.push(entry);
+                    } else {
+                        still_waiting.push_back(entry);
+                    }
+                }
+                pending = still_waiting;
+                for (slot, ui_account) in ready {
                     let Ok(guard) = account_active.read() else {
                         log::error!("Failed to acquire read lock on account_subscription_map");
                         return;
@@ -2048,14 +2051,17 @@ impl Rpc for SurfpoolWsRpc {
 
                 let committed_slot =
                     svm_locker.with_svm_reader(|svm| svm.slot_for_commitment(&commitment));
-                while pending
-                    .front()
-                    .is_some_and(|(slot, _)| *slot <= committed_slot)
-                {
-                    let Some((slot, keyed_account)) = pending.pop_front() else {
-                        break;
-                    };
-
+                let mut ready = Vec::new();
+                let mut still_waiting = VecDeque::new();
+                for entry in std::mem::take(&mut pending) {
+                    if entry.0 <= committed_slot {
+                        ready.push(entry);
+                    } else {
+                        still_waiting.push_back(entry);
+                    }
+                }
+                pending = still_waiting;
+                for (slot, keyed_account) in ready {
                     let Ok(guard) = program_active.read() else {
                         log::error!("Failed to acquire read lock on program_subscription_map");
                         return;
