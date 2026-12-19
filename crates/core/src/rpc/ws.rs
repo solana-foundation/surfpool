@@ -1573,8 +1573,9 @@ impl Rpc for SurfpoolWsRpc {
                 let latest_slot =
                     svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
                 if latest_slot < last_seen_slot {
-                    // A network reset moved the slot backwards. Drop updates from the old run.
-                    pending.clear();
+                    // A network reset moved the slot backwards. Drop updates from the old run,
+                    // but keep any update already received from the new run.
+                    pending.retain(|(slot, _)| *slot <= latest_slot);
                 }
                 last_seen_slot = latest_slot;
 
@@ -1585,10 +1586,21 @@ impl Rpc for SurfpoolWsRpc {
                         }
                     } else {
                         if pending.len() >= MAX_PENDING_UPDATES {
-                            pending.pop_front();
-                            log::warn!(
-                                "Dropping the oldest waiting account update for subscription {sub_id:?} because the queue is full"
+                            log::error!(
+                                "Closing account subscription {sub_id:?}: waiting update queue is full"
                             );
+                            let sink = account_active
+                                .write()
+                                .ok()
+                                .and_then(|mut guard| guard.remove(&sub_id));
+                            if let Some(sink) = sink {
+                                let _ = sink.notify(Err(Error {
+                                    code: ErrorCode::InternalError,
+                                    message: "Subscription update queue overflow".into(),
+                                    data: None,
+                                }));
+                            }
+                            return;
                         }
                         pending.push_back(update);
                     }
@@ -1974,8 +1986,9 @@ impl Rpc for SurfpoolWsRpc {
                 let latest_slot =
                     svm_locker.with_svm_reader(|svm| svm.get_latest_absolute_slot());
                 if latest_slot < last_seen_slot {
-                    // A network reset moved the slot backwards. Drop updates from the old run.
-                    pending.clear();
+                    // A network reset moved the slot backwards. Drop updates from the old run,
+                    // but keep any update already received from the new run.
+                    pending.retain(|(slot, _)| *slot <= latest_slot);
                 }
                 last_seen_slot = latest_slot;
 
@@ -1989,10 +2002,21 @@ impl Rpc for SurfpoolWsRpc {
                         }
                     } else {
                         if pending.len() >= MAX_PENDING_UPDATES {
-                            pending.pop_front();
-                            log::warn!(
-                                "Dropping the oldest waiting program update for subscription {sub_id:?} because the queue is full"
+                            log::error!(
+                                "Closing program subscription {sub_id:?}: waiting update queue is full"
                             );
+                            let sink = program_active
+                                .write()
+                                .ok()
+                                .and_then(|mut guard| guard.remove(&sub_id));
+                            if let Some(sink) = sink {
+                                let _ = sink.notify(Err(Error {
+                                    code: ErrorCode::InternalError,
+                                    message: "Subscription update queue overflow".into(),
+                                    data: None,
+                                }));
+                            }
+                            return;
                         }
                         pending.push_back(update);
                     }
