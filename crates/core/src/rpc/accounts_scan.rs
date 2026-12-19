@@ -7,16 +7,27 @@ use solana_client::{
         RpcAccountInfoConfig, RpcContextConfig, RpcLargestAccountsConfig, RpcProgramAccountsConfig,
         RpcSupplyConfig, RpcTokenAccountsFilter,
     },
+    rpc_request::TokenAccountsFilter,
     rpc_response::{
         OptionalContext, RpcAccountBalance, RpcKeyedAccount, RpcSupply, RpcTokenAccountBalance,
     },
 };
 use solana_commitment_config::CommitmentConfig;
+use solana_pubkey::Pubkey;
 use solana_rpc_client_api::response::Response as RpcResponse;
+use spl_token_2022_interface::extension::StateWithExtensions;
 
 use super::{
     RunloopContext, State, SurfnetRpcContext,
     utils::{optimize_filters, verify_filters, verify_pubkey, verify_token_account_filter},
+};
+use crate::{
+    error::{SurfpoolError, SurfpoolResult},
+    surfnet::{
+        GetAccountResult,
+        locker::{SurfnetSvmLocker, is_supported_token_program},
+        remote::SurfnetRemoteClient,
+    },
 };
 
 #[rpc]
@@ -455,6 +466,53 @@ pub trait AccountsScan {
     ) -> BoxFuture<Result<RpcResponse<Vec<RpcKeyedAccount>>>>;
 }
 
+async fn verify_token_mint(
+    svm_locker: &SurfnetSvmLocker,
+    remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
+    mint: &Pubkey,
+) -> SurfpoolResult<()> {
+    let account = match svm_locker.get_account(remote_ctx, mint, None).await?.inner {
+        GetAccountResult::None(_) => {
+            return Err(SurfpoolError::invalid_params(
+                "Invalid param: could not find mint",
+            ));
+        }
+        GetAccountResult::FoundAccount(_, account, _)
+        | GetAccountResult::FoundCoupledAccount((_, account), _, _) => account,
+    };
+
+    StateWithExtensions::<spl_token_2022_interface::state::Mint>::unpack(&account.data).map_err(
+        |_| SurfpoolError::invalid_params("Invalid param: Token mint could not be unpacked"),
+    )?;
+
+    if !is_supported_token_program(&account.owner) {
+        return Err(SurfpoolError::invalid_params(
+            "Invalid param: not a Token mint",
+        ));
+    }
+
+    Ok(())
+}
+
+async fn verify_token_filter(
+    svm_locker: &SurfnetSvmLocker,
+    remote_ctx: &Option<(SurfnetRemoteClient, CommitmentConfig)>,
+    filter: &TokenAccountsFilter,
+) -> SurfpoolResult<()> {
+    match filter {
+        TokenAccountsFilter::Mint(mint) => verify_token_mint(svm_locker, remote_ctx, mint).await,
+        TokenAccountsFilter::ProgramId(program_id) => {
+            if is_supported_token_program(program_id) {
+                Ok(())
+            } else {
+                Err(SurfpoolError::invalid_params(
+                    "Invalid param: unrecognized Token program id",
+                ))
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SurfpoolAccountsScanRpc;
 impl AccountsScan for SurfpoolAccountsScanRpc {
@@ -594,6 +652,7 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
         };
 
         Box::pin(async move {
+            verify_token_mint(&svm_locker, &remote_ctx, &mint).await?;
             let at = RpcContextConfig {
                 commitment,
                 min_context_slot: None,
@@ -633,6 +692,10 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
             };
             // Refuse before asking the datasource; the value's guard reads the slot again.
             svm_locker.read_slot(at.commitment, at.min_context_slot)?;
+            let validation_remote_ctx = remote_ctx
+                .as_ref()
+                .map(|(client, _)| (client.clone(), config.commitment.unwrap_or_default()));
+            verify_token_filter(&svm_locker, &validation_remote_ctx, &filter).await?;
             Ok(svm_locker
                 .get_token_accounts_by_owner(
                     &remote_ctx.map(|(client, _)| client),
@@ -674,6 +737,7 @@ impl AccountsScan for SurfpoolAccountsScanRpc {
             };
             // Refuse before asking the datasource; the value's guard reads the slot again.
             svm_locker.read_slot(at.commitment, at.min_context_slot)?;
+            verify_token_filter(&svm_locker, &remote_ctx, &filter).await?;
             let remote_ctx = remote_ctx.map(|(r, _)| r);
             Ok(svm_locker
                 .get_token_accounts_by_delegate(&remote_ctx, at, delegate, &filter, &config)
@@ -1616,14 +1680,149 @@ mod tests {
 
         // Test 3: Mint that doesn't exist at all
         let nonexistent_mint_pk = Pubkey::new_unique();
-        let nonexistent_result = setup
+        let nonexistent_error = setup
             .rpc
             .get_token_largest_accounts(Some(setup.context), nonexistent_mint_pk.to_string(), None)
             .await
-            .unwrap();
+            .expect_err("a missing mint must be rejected like Agave does");
+        assert_eq!(
+            nonexistent_error.code,
+            jsonrpc_core::ErrorCode::InvalidParams
+        );
+        assert_eq!(
+            nonexistent_error.message,
+            "Invalid param: could not find mint"
+        );
+    }
 
-        // Should return empty array (no token accounts for nonexistent mint)
-        assert_eq!(nonexistent_result.value.len(), 0);
+    #[tokio::test(flavor = "multi_thread")]
+    async fn token_queries_reject_unusable_filters_like_agave() {
+        let setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        let owner = Pubkey::new_unique();
+        let delegate = Pubkey::new_unique();
+        let missing_mint = Pubkey::new_unique();
+        let non_mint = Pubkey::new_unique();
+        let unknown_program = Pubkey::new_unique().to_string();
+
+        setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            svm_writer
+                .set_account(
+                    &non_mint,
+                    Account {
+                        lamports: 1,
+                        data: vec![1, 2, 3],
+                        owner: Pubkey::new_unique(),
+                        executable: false,
+                        rent_epoch: 0,
+                    },
+                )
+                .unwrap();
+        });
+
+        let check = |result: std::result::Result<(), jsonrpc_core::Error>, message: &str| {
+            let error = result.expect_err(message);
+            assert_eq!(error.code, ErrorCode::InvalidParams);
+            assert_eq!(error.message, message);
+        };
+
+        check(
+            setup
+                .rpc
+                .get_token_largest_accounts(
+                    Some(setup.context.clone()),
+                    missing_mint.to_string(),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: could not find mint",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_largest_accounts(Some(setup.context.clone()), non_mint.to_string(), None)
+                .await
+                .map(|_| ()),
+            "Invalid param: Token mint could not be unpacked",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_accounts_by_owner(
+                    Some(setup.context.clone()),
+                    owner.to_string(),
+                    RpcTokenAccountsFilter::ProgramId(unknown_program.clone()),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: unrecognized Token program id",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_accounts_by_owner(
+                    Some(setup.context.clone()),
+                    owner.to_string(),
+                    RpcTokenAccountsFilter::Mint(missing_mint.to_string()),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: could not find mint",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_accounts_by_owner(
+                    Some(setup.context.clone()),
+                    owner.to_string(),
+                    RpcTokenAccountsFilter::Mint(non_mint.to_string()),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: Token mint could not be unpacked",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_accounts_by_delegate(
+                    Some(setup.context.clone()),
+                    delegate.to_string(),
+                    RpcTokenAccountsFilter::ProgramId(unknown_program),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: unrecognized Token program id",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_accounts_by_delegate(
+                    Some(setup.context.clone()),
+                    delegate.to_string(),
+                    RpcTokenAccountsFilter::Mint(missing_mint.to_string()),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: could not find mint",
+        );
+        check(
+            setup
+                .rpc
+                .get_token_accounts_by_delegate(
+                    Some(setup.context),
+                    delegate.to_string(),
+                    RpcTokenAccountsFilter::Mint(non_mint.to_string()),
+                    None,
+                )
+                .await
+                .map(|_| ()),
+            "Invalid param: Token mint could not be unpacked",
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1633,6 +1832,7 @@ mod tests {
         let delegate = Pubkey::new_unique();
         let owner = Pubkey::new_unique();
         let mint = Pubkey::new_unique();
+        let wrong_mint = Pubkey::new_unique();
         let token_account_pubkey = Pubkey::new_unique();
         let token_program = spl_token_interface::id();
 
@@ -1662,6 +1862,27 @@ mod tests {
             svm_writer
                 .set_account(&token_account_pubkey, account.clone())
                 .unwrap();
+
+            for mint_pubkey in [mint, wrong_mint] {
+                let mut mint_data = [0u8; spl_token_interface::state::Mint::LEN];
+                spl_token_interface::state::Mint {
+                    is_initialized: true,
+                    ..Default::default()
+                }
+                .pack_into_slice(&mut mint_data);
+                svm_writer
+                    .set_account(
+                        &mint_pubkey,
+                        Account {
+                            lamports: 1000000,
+                            data: mint_data.to_vec(),
+                            owner: token_program,
+                            executable: false,
+                            rent_epoch: 0,
+                        },
+                    )
+                    .unwrap();
+            }
         });
 
         // programId filter - should find the account
@@ -1713,7 +1934,6 @@ mod tests {
         assert_eq!(response.value.len(), 0, "Should find 0 token accounts");
 
         // wrong mint - should return empty
-        let wrong_mint = Pubkey::new_unique();
         let result = setup
             .rpc
             .get_token_accounts_by_delegate(
@@ -1790,6 +2010,25 @@ mod tests {
         );
 
         setup.context.svm_locker.with_svm_writer(|svm_writer| {
+            let mut mint_data = [0u8; spl_token_interface::state::Mint::LEN];
+            spl_token_interface::state::Mint {
+                is_initialized: true,
+                ..Default::default()
+            }
+            .pack_into_slice(&mut mint_data);
+            svm_writer
+                .set_account(
+                    &mint1,
+                    Account {
+                        lamports: 1000000,
+                        data: mint_data.to_vec(),
+                        owner: token_program,
+                        executable: false,
+                        rent_epoch: 0,
+                    },
+                )
+                .unwrap();
+
             svm_writer
                 .set_account(
                     &token_account1,
