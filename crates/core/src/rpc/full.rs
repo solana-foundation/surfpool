@@ -6601,6 +6601,63 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn executed_transactions_report_cost_units_in_get_transaction_and_get_block() {
+        let mut setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
+        let (airdrop, ok, failed, slot) = confirmed_transfers(&mut setup).await;
+
+        for signature in [airdrop, ok, failed] {
+            let tx = setup
+                .rpc
+                .get_transaction(
+                    Some(setup.context.clone()),
+                    signature.to_string(),
+                    Some(RpcEncodingConfigWrapper::Current(Some(
+                        get_default_transaction_config(),
+                    ))),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let meta = tx.transaction.meta.unwrap();
+            let OptionSerializer::Some(cost_units) = meta.cost_units else {
+                panic!("getTransaction meta.costUnits missing for {signature}");
+            };
+            let OptionSerializer::Some(compute_units) = meta.compute_units_consumed else {
+                panic!("getTransaction meta.computeUnitsConsumed missing for {signature}");
+            };
+            assert!(
+                cost_units >= compute_units,
+                "costUnits {cost_units} must cover computeUnitsConsumed {compute_units}"
+            );
+        }
+
+        let block = setup
+            .rpc
+            .get_block(
+                Some(setup.context),
+                slot,
+                Some(RpcEncodingConfigWrapper::Current(Some(RpcBlockConfig {
+                    transaction_details: Some(TransactionDetails::Full),
+                    commitment: Some(CommitmentConfig::confirmed()),
+                    max_supported_transaction_version: Some(0),
+                    ..RpcBlockConfig::default()
+                }))),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let transactions = block.transactions.unwrap();
+        assert!(!transactions.is_empty());
+        for tx in transactions {
+            let meta = tx.meta.unwrap();
+            assert!(
+                matches!(meta.cost_units, OptionSerializer::Some(_)),
+                "getBlock meta.costUnits missing"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn test_get_block_transaction_details_and_rewards() {
         let mut setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
         let (_, ok, failed, slot) = confirmed_transfers(&mut setup).await;

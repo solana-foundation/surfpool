@@ -465,6 +465,7 @@ impl TransactionWithStatusMeta {
         pre_token_program_ids: &[Pubkey],
         post_token_program_ids: &[Pubkey],
         loaded_addresses: LoadedAddresses,
+        cost_units: Option<u64>,
     ) -> Self {
         Self {
             slot,
@@ -524,7 +525,7 @@ impl TransactionWithStatusMeta {
                 loaded_addresses,
                 return_data: Some(transaction_meta.return_data).filter(|d| !d.data.is_empty()),
                 compute_units_consumed: Some(transaction_meta.compute_units_consumed),
-                cost_units: None,
+                cost_units,
             },
         }
     }
@@ -540,6 +541,7 @@ impl TransactionWithStatusMeta {
         token_mints: Vec<Option<MintAccount>>,
         token_program_ids: &[Pubkey],
         loaded_addresses: LoadedAddresses,
+        cost_units: Option<u64>,
     ) -> Self {
         let pre_balances: Vec<u64> = accounts_before
             .iter()
@@ -589,7 +591,7 @@ impl TransactionWithStatusMeta {
                 loaded_addresses,
                 return_data: Some(failure.meta.return_data.clone()).filter(|d| !d.data.is_empty()),
                 compute_units_consumed: Some(failure.meta.compute_units_consumed),
-                cost_units: None,
+                cost_units,
             },
         }
     }

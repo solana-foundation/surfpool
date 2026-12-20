@@ -2485,6 +2485,12 @@ impl SurfnetSvmLocker {
 
             let slot = svm_writer.get_latest_absolute_slot();
             let transaction_index = svm_writer.transactions_queued_for_confirmation.len();
+            let cost_units = svm_writer.calculate_cost_units(
+                &transaction,
+                meta.compute_units_consumed,
+                meta.loaded_accounts_data_size,
+                loaded_addresses.as_ref(),
+            );
             let transaction_with_status_meta = TransactionWithStatusMeta::from_failure(
                 slot,
                 transaction.clone(),
@@ -2498,6 +2504,7 @@ impl SurfnetSvmLocker {
                 token_mints,
                 token_programs,
                 loaded_addresses.clone().unwrap_or_default(),
+                cost_units,
             );
             svm_writer.transactions.store(
                 signature.to_string(),
@@ -2688,6 +2695,12 @@ impl SurfnetSvmLocker {
                 let transaction_index = svm_writer.transactions_queued_for_confirmation.len();
                 let transaction_meta =
                     convert_transaction_metadata_from_canonical(&transaction_metadata);
+                let cost_units = svm_writer.calculate_cost_units(
+                    &transaction,
+                    transaction_metadata.compute_units_consumed,
+                    transaction_metadata.loaded_accounts_data_size,
+                    loaded_addresses.as_ref(),
+                );
                 let transaction_with_status_meta = TransactionWithStatusMeta::new(
                     slot,
                     transaction.clone(),
@@ -2701,6 +2714,7 @@ impl SurfnetSvmLocker {
                     token_programs,
                     &post_token_program_ids,
                     loaded_addresses.clone().unwrap_or_default(),
+                    cost_units,
                 );
                 svm_writer.transactions.store(
                     transaction_meta.signature.to_string(),

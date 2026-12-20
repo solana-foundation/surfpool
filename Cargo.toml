@@ -122,6 +122,7 @@ solana-client = { version = "4.0", default-features = false }
 solana-clock = { version = "~3.2.0", default-features = false }
 solana-commitment-config = { version = "3.1.1", default-features = false }
 solana-compute-budget-interface = { version = "3.1.0", default-features = false }
+solana-cost-model = { version = "4.3.2", default-features = false }
 solana-epoch-info = { version = "3.1", default-features = false }
 solana-epoch-schedule = { version = "~3.3.0", default-features = false }
 solana-ed25519-program = { version = "3.0", default-features = false }

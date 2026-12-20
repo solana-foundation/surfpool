@@ -41,6 +41,7 @@ use solana_client::{
 };
 use solana_clock::{Clock, Slot};
 use solana_commitment_config::{CommitmentConfig, CommitmentLevel};
+use solana_cost_model::cost_model::CostModel;
 use solana_epoch_info::EpochInfo;
 use solana_epoch_schedule::EpochSchedule;
 use solana_fee::{FeeFeatures, calculate_fee};
@@ -55,13 +56,18 @@ use solana_message::{
 use solana_program_option::COption;
 use solana_pubkey::Pubkey;
 use solana_rpc_client_api::response::{SlotInfo, SlotTransactionStats, SlotUpdate};
-use solana_runtime_transaction::transaction_meta::TransactionConfiguration;
+use solana_runtime_transaction::{
+    runtime_transaction::RuntimeTransaction, transaction_meta::TransactionConfiguration,
+};
 use solana_sdk_ids::{bpf_loader, system_program};
 use solana_signature::Signature;
 use solana_slot_hashes::{MAX_ENTRIES as MAX_SLOT_HASHES_ENTRIES, SlotHashes};
 use solana_system_interface::instruction as system_instruction;
 use solana_sysvar::slot_history::SlotHistory;
-use solana_transaction::versioned::VersionedTransaction;
+use solana_transaction::{
+    sanitized::{MessageHash, SanitizedTransaction},
+    versioned::VersionedTransaction,
+};
 use solana_transaction_error::TransactionError;
 use solana_transaction_status::{
     BlockEncodingOptions, ConfirmedBlock,
@@ -1704,7 +1710,12 @@ impl SurfnetSvm {
                     loaded_addresses: LoadedAddresses::default(),
                     return_data: Some(tx_result.return_data.clone()).filter(|d| !d.data.is_empty()),
                     compute_units_consumed: Some(tx_result.compute_units_consumed),
-                    cost_units: None,
+                    cost_units: self.calculate_cost_units(
+                        &tx,
+                        tx_result.compute_units_consumed,
+                        tx_result.loaded_accounts_data_size,
+                        None,
+                    ),
                 },
             };
 
@@ -2345,6 +2356,54 @@ impl SurfnetSvm {
             configuration.priority_fee_lamports,
             FeeFeatures {},
         ))
+    }
+
+    /// The cost units Agave records in `TransactionStatusMeta::cost_units`: the executed
+    /// compute units plus the signature, write lock, instruction data and loaded account data
+    /// costs the Agave cost model charges for the executed transaction.
+    ///
+    /// # Arguments
+    /// * `transaction` - The transaction to price.
+    /// * `compute_units_consumed` - Compute units the execution consumed.
+    /// * `loaded_accounts_data_size` - Account data bytes the execution loaded.
+    /// * `loaded_addresses` - Lookup table addresses resolved for the transaction, if any.
+    ///
+    /// # Returns
+    /// The cost in compute units, or `None` if the transaction cannot be sanitized.
+    pub fn calculate_cost_units(
+        &self,
+        transaction: &VersionedTransaction,
+        compute_units_consumed: u64,
+        loaded_accounts_data_size: u32,
+        loaded_addresses: Option<&LoadedAddresses>,
+    ) -> Option<u64> {
+        let address_loader = match (&transaction.message, loaded_addresses) {
+            (VersionedMessage::V0(_), Some(loaded)) => SimpleAddressLoader::Enabled(loaded.clone()),
+            (VersionedMessage::V0(_), None) => {
+                SimpleAddressLoader::Enabled(LoadedAddresses::default())
+            }
+            (VersionedMessage::Legacy(_) | VersionedMessage::V1(_), _) => {
+                SimpleAddressLoader::Disabled
+            }
+        };
+        let runtime_transaction = RuntimeTransaction::<SanitizedTransaction>::try_create(
+            transaction.clone(),
+            MessageHash::Compute,
+            None,
+            address_loader,
+            &HashSet::new(),
+        )
+        .ok()?;
+
+        Some(
+            CostModel::calculate_cost_for_executed_transaction(
+                &runtime_transaction,
+                compute_units_consumed,
+                loaded_accounts_data_size,
+                &self.feature_set,
+            )
+            .sum(),
+        )
     }
 
     /// The rate execution charges per signature. Not the RecentBlockhashes sysvar, whose fee
