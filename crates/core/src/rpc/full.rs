@@ -2192,7 +2192,10 @@ impl Full for SurfpoolFullRpc {
 
         Box::pin(async move {
             let block = svm_locker.with_svm_reader(|svm| svm.get_block_or_reconstruct(slot))?;
-            Ok(block.map(|block| block.block_time))
+            match block {
+                Some(block) => Ok(Some(block.block_time)),
+                None => Err(SurfpoolError::block_not_available(slot).into()),
+            }
         })
     }
 
@@ -5593,7 +5596,7 @@ mod tests {
             svm_writer.latest_epoch_info.absolute_slot = 10;
         });
 
-        let res = setup
+        let err = setup
             .rpc
             .get_block(
                 Some(setup.context),
@@ -5604,12 +5607,40 @@ mod tests {
                 }))),
             )
             .await
-            .unwrap();
+            .unwrap_err();
 
-        assert!(
-            res.is_none(),
-            "A confirmed getBlock request should not expose a slot newer than the confirmed slot"
-        );
+        assert_eq!(err.code.code(), -32004);
+        assert_eq!(err.message, "Block not available for slot 10");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn get_block_and_block_time_reject_future_slots() {
+        let setup = TestSetup::new(SurfpoolFullRpc);
+        let latest = setup.context.svm_locker.get_latest_absolute_slot();
+
+        for slot in [latest + 1, latest + 1_000_000] {
+            let block_err = setup
+                .rpc
+                .get_block(Some(setup.context.clone()), slot, None)
+                .await
+                .unwrap_err();
+            assert_eq!(block_err.code.code(), -32004);
+            assert_eq!(
+                block_err.message,
+                format!("Block not available for slot {slot}")
+            );
+
+            let time_err = setup
+                .rpc
+                .get_block_time(Some(setup.context.clone()), slot)
+                .await
+                .unwrap_err();
+            assert_eq!(time_err.code.code(), -32004);
+            assert_eq!(
+                time_err.message,
+                format!("Block not available for slot {slot}")
+            );
+        }
     }
 
     #[test_case(TransactionVersion::Legacy(Legacy::Legacy) ; "Legacy transactions")]
