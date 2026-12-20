@@ -853,8 +853,7 @@ pub trait Full {
     ///   position in the chain.
     ///
     /// ## Returns
-    /// A `UnixTimestamp` containing the block's creation time in seconds since the Unix epoch. If no
-    /// block exists for the provided slot, the response will be `None`.
+    /// A `UnixTimestamp` containing the block's creation time in seconds since the Unix epoch.
     ///
     /// ## Example Request
     /// ```json
@@ -876,11 +875,12 @@ pub trait Full {
     /// ```
     ///
     /// ## Errors
-    /// - Returns an error if there is an issue with the provided slot or if the slot is invalid.
+    /// - Returns `-32004 Block not available for slot <slot>` when no block exists for the slot,
+    ///   including a slot ahead of the current slot.
+    /// - Returns `-32007 Slot <slot> was skipped` when a time travel skipped the slot and it is rooted.
     ///
     /// # Notes
     /// - The returned `UnixTimestamp` represents the time in seconds since the Unix epoch (1970-01-01 00:00:00 UTC).
-    /// - If the block for the given slot has not been processed or does not exist, the response will be `None`.
     ///
     /// # See Also
     /// - `getBlock`, `getSlot`, `getBlockHeight`
