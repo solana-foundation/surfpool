@@ -5816,6 +5816,44 @@ mod tests {
         tests::helpers::{UNHEALTHY_OFFSET, canned_rpc, scheduled_override_fixture},
     };
 
+    #[test]
+    fn calculate_cost_units_matches_agave_for_a_system_transfer() {
+        use solana_cost_model::block_cost_limits::{
+            INSTRUCTION_DATA_BYTES_COST, SIGNATURE_COST, WRITE_LOCK_UNITS,
+        };
+        use solana_program_runtime::execution_budget::DEFAULT_HEAP_COST;
+
+        let (svm, _events_rx, _geyser_rx) = SurfnetSvm::default();
+        let payer = Keypair::new();
+        let recipient = Pubkey::new_unique();
+        let tx: VersionedTransaction = Transaction::new_signed_with_payer(
+            &[system_instruction::transfer(&payer.pubkey(), &recipient, 1)],
+            Some(&payer.pubkey()),
+            &[&payer],
+            Hash::new_unique(),
+        )
+        .into();
+
+        let execution_units = 150;
+        let base = execution_units
+            + SIGNATURE_COST
+            + 2 * WRITE_LOCK_UNITS
+            + 12 / INSTRUCTION_DATA_BYTES_COST;
+        assert_eq!(
+            svm.calculate_cost_units(&tx, execution_units, 0, None),
+            Some(base)
+        );
+        // Loaded account data costs one heap page per started 32 KiB.
+        assert_eq!(
+            svm.calculate_cost_units(&tx, execution_units, 1, None),
+            Some(base + DEFAULT_HEAP_COST)
+        );
+        assert_eq!(
+            svm.calculate_cost_units(&tx, execution_units, 32 * 1024 + 1, None),
+            Some(base + 2 * DEFAULT_HEAP_COST)
+        );
+    }
+
     /// Keep-alive stamps the open slot with the time its Clock holds. After the slot interval
     /// changes, a time recomputed from the slot applies the new interval to every slot since the
     /// last time anchor and runs ahead of that Clock.

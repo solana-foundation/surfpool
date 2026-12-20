@@ -6602,8 +6602,19 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn executed_transactions_report_cost_units_in_get_transaction_and_get_block() {
+        use solana_cost_model::block_cost_limits::{
+            INSTRUCTION_DATA_BYTES_COST, SIGNATURE_COST, WRITE_LOCK_UNITS,
+        };
+        use solana_program_runtime::execution_budget::DEFAULT_HEAP_COST;
+
         let mut setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
         let (airdrop, ok, failed, slot) = confirmed_transfers(&mut setup).await;
+        // Every transaction here is a system transfer: one signature, two write locks, a 12
+        // byte instruction and one heap page of loaded account data.
+        let transfer_surcharge = SIGNATURE_COST
+            + 2 * WRITE_LOCK_UNITS
+            + 12 / INSTRUCTION_DATA_BYTES_COST
+            + DEFAULT_HEAP_COST;
 
         for signature in [airdrop, ok, failed] {
             let tx = setup
@@ -6625,9 +6636,10 @@ mod tests {
             let OptionSerializer::Some(compute_units) = meta.compute_units_consumed else {
                 panic!("getTransaction meta.computeUnitsConsumed missing for {signature}");
             };
-            assert!(
-                cost_units >= compute_units,
-                "costUnits {cost_units} must cover computeUnitsConsumed {compute_units}"
+            assert_eq!(
+                cost_units,
+                compute_units + transfer_surcharge,
+                "getTransaction costUnits for {signature}"
             );
         }
 
@@ -6650,10 +6662,13 @@ mod tests {
         assert!(!transactions.is_empty());
         for tx in transactions {
             let meta = tx.meta.unwrap();
-            assert!(
-                matches!(meta.cost_units, OptionSerializer::Some(_)),
-                "getBlock meta.costUnits missing"
-            );
+            let OptionSerializer::Some(cost_units) = meta.cost_units else {
+                panic!("getBlock meta.costUnits missing");
+            };
+            let OptionSerializer::Some(compute_units) = meta.compute_units_consumed else {
+                panic!("getBlock meta.computeUnitsConsumed missing");
+            };
+            assert_eq!(cost_units, compute_units + transfer_surcharge);
         }
     }
 
