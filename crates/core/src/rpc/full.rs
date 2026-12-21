@@ -201,6 +201,14 @@ pub struct RpcTransactionsForAddressResult {
     pub pagination_token: Option<String>,
 }
 
+// Only remote history can contain TxV2 IDs. Keep the original cursors in the
+// RPC config for local boundary selection and forwarding.
+fn legacy_cursor(cursor: Option<String>, remote: bool) -> Option<String> {
+    cursor.filter(|id| {
+        !(remote && id.len() == 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    })
+}
+
 #[rpc]
 pub trait Full {
     type Metadata;
@@ -2439,11 +2447,6 @@ impl Full for SurfpoolFullRpc {
             limit,
             ..
         } = config.clone().unwrap_or_default();
-        let pubkey =
-            match verify_and_parse_signatures_for_address_params(address, before, until, limit) {
-                Ok((pubkey, ..)) => pubkey,
-                Err(e) => return Box::pin(async move { Err(e) }),
-            };
         let SurfnetRpcContext {
             svm_locker,
             remote_ctx,
@@ -2451,6 +2454,13 @@ impl Full for SurfpoolFullRpc {
             Ok(res) => res,
             Err(e) => return e.into(),
         };
+        let before = legacy_cursor(before, remote_ctx.is_some());
+        let until = legacy_cursor(until, remote_ctx.is_some());
+        let pubkey =
+            match verify_and_parse_signatures_for_address_params(address, before, until, limit) {
+                Ok((pubkey, ..)) => pubkey,
+                Err(e) => return Box::pin(async move { Err(e) }),
+            };
 
         Box::pin(async move {
             let commitment = config.as_ref().and_then(|config| config.commitment);
@@ -3009,6 +3019,16 @@ fn get_simulate_transaction_result(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn txv2_cursor_validation_is_remote_only() {
+        let id = "af09".repeat(16);
+        assert_eq!(legacy_cursor(Some(id.clone()), true), None);
+        assert_eq!(legacy_cursor(Some(id.clone()), false), Some(id));
+        for other in ["A".repeat(64), "g".repeat(64), "a".repeat(63), "a".repeat(65)] {
+            assert_eq!(legacy_cursor(Some(other.clone()), true), Some(other));
+        }
+    }
+
     pub const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 
     use std::{

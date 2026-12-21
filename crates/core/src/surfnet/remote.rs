@@ -1,6 +1,5 @@
 use std::{
     collections::HashMap,
-    str::FromStr,
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -12,7 +11,7 @@ use solana_account::Account;
 use solana_account_decoder::UiAccount;
 use solana_client::{
     nonblocking::rpc_client::RpcClient,
-    rpc_client::{GetConfirmedSignaturesForAddress2Config, RpcClientConfig},
+    rpc_client::RpcClientConfig,
     rpc_config::{
         RpcAccountInfoConfig, RpcBlockConfig, RpcLargestAccountsConfig, RpcProgramAccountsConfig,
         RpcSignaturesForAddressConfig, RpcTokenAccountsFilter, RpcTransactionConfig,
@@ -784,23 +783,15 @@ impl SurfnetRemoteClient {
         pubkey: &Pubkey,
         config: Option<&RpcSignaturesForAddressConfig>,
     ) -> SurfpoolResult<Vec<RpcConfirmedTransactionStatusWithSignature>> {
-        let c = match config {
-            Some(c) => GetConfirmedSignaturesForAddress2Config {
-                before: c
-                    .before
-                    .as_deref()
-                    .and_then(|s| Signature::from_str(&s).ok()),
-                commitment: c.commitment,
-                limit: c.limit,
-                until: c
-                    .until
-                    .as_deref()
-                    .and_then(|s| Signature::from_str(&s).ok()),
-            },
-            _ => GetConfirmedSignaturesForAddress2Config::default(),
-        };
+        // The typed client limits both cursors to legacy signatures.
+        let mut config = config.cloned().unwrap_or_default();
+        config.min_context_slot = None;
+        config.commitment = Some(config.commitment.unwrap_or_else(|| self.client.commitment()));
         self.client
-            .get_signatures_for_address_with_config(pubkey, c)
+            .send(
+                RpcRequest::GetSignaturesForAddress,
+                json!([pubkey.to_string(), config]),
+            )
             .await
             .map_err(SurfpoolError::get_signatures_for_address)
     }
@@ -836,6 +827,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -1150,10 +1142,14 @@ mod tests {
             request: RpcRequest,
             params: serde_json::Value,
         ) -> ClientResult<serde_json::Value> {
+            let history = request == RpcRequest::GetSignaturesForAddress;
             self.requests
                 .lock()
                 .expect("request recorder mutex should not be poisoned")
                 .push((request, params));
+            if history {
+                return Ok(json!([]));
+            }
             Ok(json!({
                 "context": { "slot": 1 },
                 "value": [null],
@@ -1166,6 +1162,40 @@ mod tests {
 
         fn url(&self) -> String {
             "http://records.example".to_string()
+        }
+    }
+
+    #[tokio::test]
+    async fn txv2_history_forwards_both_cursor_formats() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let client = SurfnetRemoteClient {
+            client: RpcClient::new_sender(
+                RecordsRequests {
+                    requests: Arc::clone(&requests),
+                },
+                RpcClientConfig::default(),
+            )
+            .into(),
+        };
+        let id = "af09".repeat(16);
+        let legacy = Signature::new_unique().to_string();
+        for (before, until) in [(&id, &legacy), (&legacy, &id)] {
+            let config = RpcSignaturesForAddressConfig {
+                before: Some(before.clone()),
+                until: Some(until.clone()),
+                limit: Some(5),
+                commitment: Some(CommitmentConfig::confirmed()),
+                ..Default::default()
+            };
+            client
+                .get_signatures_for_address(&Pubkey::new_unique(), Some(&config))
+                .await
+                .unwrap();
+            let (_, params) = requests.lock().unwrap().pop().unwrap();
+            assert_eq!(params[1]["before"], before.as_str());
+            assert_eq!(params[1]["until"], until.as_str());
+            assert_eq!(params[1]["limit"], 5);
+            assert_eq!(params[1]["commitment"], "confirmed");
         }
     }
 
