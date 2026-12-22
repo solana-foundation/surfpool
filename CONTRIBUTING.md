@@ -1,0 +1,73 @@
+# Contributing
+
+Surfpool is developed in public and we appreciate contributions.
+
+## Before you start
+
+- Search existing issues and pull requests before opening a new one.
+- Open an issue, or comment on an existing one, and wait for a maintainer to label it `accepted` before you write code. Agreeing on the approach first keeps a finished change from being rejected on scope.
+- Set up [commit signing](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification). Every commit in a Solana Foundation repository must be verified.
+- Do not include secrets, private keys, or RPC URLs that contain API keys in issues, pull requests, commits, logs, or screenshots.
+
+## Development setup
+
+The Rust toolchain is pinned in [`rust-toolchain`](./rust-toolchain) and selected automatically. On Debian or Ubuntu, install the system dependencies with:
+
+```sh
+sudo apt-get install -y libudev-dev clang libclang-dev
+```
+
+Run the same checks as CI:
+
+```sh
+cargo +nightly fmt --all -- --check
+cargo clippy --workspace --all-targets
+cargo test --all --features ignore_tests_ci
+```
+
+The `ignore_tests_ci` feature skips tests that are unreliable in CI, many of which fork from mainnet over the network. If your change affects one of those tests, run it by name without the feature.
+
+## Making a change
+
+- Keep each pull request to one problem.
+- When you change an RPC method, match Agave's behavior, and link to the Agave code or describe the response you compared against.
+- Add or update tests when behavior changes.
+- Update the documentation when the change affects users.
+- Explain any new dependency.
+
+## Pull requests
+
+Fill in every section of the pull request template. The title must follow [Conventional Commits](https://www.conventionalcommits.org/), because it becomes the commit message on `main` and decides the next version. See [commit messages](./doc/releasing.md#commit-messages) for what each type does.
+
+The `PR hygiene` workflow checks every pull request that a bot didn't open:
+
+| Check | What it requires | If it fails | Applies to |
+| --- | --- | --- | --- |
+| Accepted issue linked | The description says `Fixes #<issue>` for an open issue labeled `accepted` | Labels the pull request `needs-issue` and closes it | Authors without write access |
+| Commits signed | Every commit is verified | Requests changes until every commit is verified | Everyone |
+
+Typos, broken links, and comment-only fixes don't need an issue. Write `Linked issue: trivial` in the description instead.
+
+### If your pull request was closed for a missing issue
+
+1. Get the issue labeled `accepted`.
+2. Edit the pull request description to add `Fixes #<issue>`. If the line is already there, make any edit to the description, because labeling the issue doesn't re-run the check.
+
+The check then removes the label and reopens the pull request. Don't force-push while the pull request is closed, even to sign commits: GitHub can't reopen a pull request whose branch was force-pushed after it closed.
+
+## AI use
+
+You may use AI tools, but you are responsible for the result. Review the generated code, understand how it behaves, and run the same checks as for any other contribution. You must be able to explain every line of your diff without an LLM.
+
+Before you open the pull request, look for these common problems in generated code:
+
+- Comments that describe the previous behavior or the history of the change. Put that context in the pull request description.
+- Comments that narrate what the code does. Explain why, and only where it isn't obvious.
+- Refactoring that is unrelated to the change.
+- Tests that restate the implementation or would still pass if the change were reverted.
+
+When a maintainer asks a question or suggests a change, answer in your own words instead of pasting a model's response.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the project's [LICENSE](./LICENSE).
