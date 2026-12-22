@@ -11,13 +11,19 @@ Surfpool is developed in public and we appreciate contributions.
 
 ## Development setup
 
-The Rust toolchain is pinned in [`rust-toolchain`](./rust-toolchain) and selected automatically. On Debian or Ubuntu, install the system dependencies with:
+The Rust toolchain that builds Surfpool is pinned in [`rust-toolchain`](./rust-toolchain) and selected automatically. Formatting uses nightly `rustfmt`, which you need to install separately:
+
+```sh
+rustup toolchain install nightly --component rustfmt
+```
+
+On Debian or Ubuntu, install the system dependencies with:
 
 ```sh
 sudo apt-get install -y libudev-dev clang libclang-dev
 ```
 
-Run the same checks as CI:
+Run these checks before you open a pull request:
 
 ```sh
 cargo +nightly fmt --all -- --check
@@ -26,6 +32,17 @@ cargo test --all --features ignore_tests_ci
 ```
 
 The `ignore_tests_ci` feature skips tests that are unreliable in CI, many of which fork from mainnet over the network. If your change affects one of those tests, run it by name without the feature.
+
+These commands don't cover the PostgreSQL storage backend, which CI tests against a PostgreSQL 15 server. If your change touches storage or the database, start a server and run the tests with the `postgres` feature:
+
+```sh
+docker run --rm -d --name surfpool-postgres -p 5432:5432 \
+  -e POSTGRES_USER=surfpool -e POSTGRES_PASSWORD=surfpool -e POSTGRES_DB=surfpool_test \
+  postgres:15
+SURFPOOL_TEST_POSTGRES_URL=postgresql://surfpool:surfpool@localhost:5432/surfpool_test \
+  cargo test --all --features "postgres,ignore_tests_ci"
+docker stop surfpool-postgres
+```
 
 ## Making a change
 
