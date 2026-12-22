@@ -28,10 +28,14 @@ use solana_client::{
 use solana_clock::{Slot, UnixTimestamp};
 use solana_commitment_config::{CommitmentConfig, CommitmentLevel};
 use solana_compute_budget_interface::ComputeBudgetInstruction;
-use solana_message::{AccountKeys, VersionedMessage, compiled_instruction::CompiledInstruction};
+use solana_message::{
+    AccountKeys, SanitizedMessage, VersionedMessage, compiled_instruction::CompiledInstruction,
+    v1::CachedMessage,
+};
 use solana_program_pack::Pack;
 use solana_pubkey::Pubkey;
 use solana_rpc_client_api::response::Response as RpcResponse;
+use solana_runtime_transaction::transaction_meta::TransactionConfiguration;
 use solana_sdk_ids::compute_budget;
 use solana_signature::Signature;
 use solana_transaction::versioned::VersionedTransaction;
@@ -2634,8 +2638,12 @@ impl Full for SurfpoolFullRpc {
         };
 
         Box::pin(async move {
-            let (blocks, transactions) = svm_locker.with_svm_reader(|svm_reader| {
-                (svm_reader.blocks.clone(), svm_reader.transactions.clone())
+            let (blocks, transactions, feature_set) = svm_locker.with_svm_reader(|svm_reader| {
+                (
+                    svm_reader.blocks.clone(),
+                    svm_reader.transactions.clone(),
+                    svm_reader.feature_set.clone(),
+                )
             });
 
             // Get MAX_PRIORITIZATION_FEE_BLOCKS_CACHE most recent blocks
@@ -2690,21 +2698,42 @@ impl Full for SurfpoolFullRpc {
                 let (status_meta, _) = data.as_ref();
                 let tx = &status_meta.transaction;
 
-                // Program IDs cannot come from lookup tables, so static keys suffice
-                // even when a transaction's lookup tables are no longer available.
-                let static_account_keys = tx.message.static_account_keys();
+                let compute_unit_price = match &tx.message {
+                    VersionedMessage::V1(v1_message) => {
+                        // Agave excludes zero-limit transactions from the fee cache.
+                        if v1_message.config.compute_unit_limit.unwrap_or_default() == 0 {
+                            continue;
+                        }
+                        // V1 specifies a total fee in lamports. Let the runtime apply
+                        // the CU limit cap and convert it to micro-lamports per CU.
+                        let message = SanitizedMessage::V1(CachedMessage::new(
+                            v1_message.clone(),
+                            &HashSet::new(),
+                        ));
+                        let Ok(config) = TransactionConfiguration::try_from_sanitized_message(
+                            &message,
+                            &feature_set,
+                        ) else {
+                            continue;
+                        };
+                        config.compute_unit_price_in_microlamports()
+                    }
+                    message => {
+                        // Program IDs cannot come from lookup tables, so static keys suffice
+                        // even when a transaction's lookup tables are no longer available.
+                        let static_account_keys = message.static_account_keys();
+                        message
+                            .instructions()
+                            .iter()
+                            .filter_map(|ix| {
+                                get_compute_unit_price(ix.clone(), static_account_keys)
+                            })
+                            .next_back()
+                            .unwrap_or(0)
+                    }
+                };
 
-                // Transactions without an explicit CU price contribute zero.
-                let compute_unit_price = tx
-                    .message
-                    .instructions()
-                    .iter()
-                    .filter_map(|ix| get_compute_unit_price(ix.clone(), static_account_keys))
-                    .next_back()
-                    .unwrap_or(0);
-
-                // Every processed transaction contributes to the slot minimum,
-                // regardless of which accounts the caller requested.
+                // Track the slot minimum regardless of which accounts the caller requested.
                 let (slot_minimum, account_minimums) = prioritization_fees
                     .entry(slot)
                     .or_insert_with(|| (compute_unit_price, HashMap::new()));
@@ -6076,6 +6105,46 @@ mod tests {
             handle.join().unwrap().unwrap(),
             tx.signatures[0].to_string()
         );
+    }
+
+    #[test_case(30_000, 25, 833; "rounds down to micro-lamports per CU")]
+    #[test_case(2_000_000, 14, 10; "uses the runtime CU limit cap")]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_get_recent_prioritization_fees_v1(limit: u32, fee: u64, expected: u64) {
+        let mut setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
+        let locker = setup.context.svm_locker.clone();
+        let payer = Keypair::new();
+        locker
+            .airdrop(&payer.pubkey(), 2 * LAMPORTS_PER_SOL)
+            .unwrap()
+            .unwrap();
+        locker.confirm_current_block(&None).await.unwrap();
+
+        let message = V1Message::try_compile_with_config(
+            &payer.pubkey(),
+            &[transfer(
+                &payer.pubkey(),
+                &Pubkey::new_unique(),
+                LAMPORTS_PER_SOL,
+            )],
+            locker.with_svm_reader(|svm| svm.latest_blockhash()),
+            TransactionConfig::empty()
+                .with_compute_unit_limit(limit)
+                .with_priority_fee(fee),
+        )
+        .unwrap();
+        let tx = VersionedTransaction::try_new(VersionedMessage::V1(message), &[&payer]).unwrap();
+        setup.process_txs(vec![tx]).await;
+        locker.confirm_current_block(&None).await.unwrap();
+
+        for accounts in [None, Some(vec![payer.pubkey().to_string()])] {
+            let fees = setup
+                .rpc
+                .get_recent_prioritization_fees(Some(setup.context.clone()), accounts)
+                .await
+                .unwrap();
+            assert_eq!(fees.last().unwrap().prioritization_fee, expected);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
