@@ -104,6 +104,70 @@ pub async fn canned_rpc(result_json: impl Into<String>) -> String {
     format!("http://{addr}")
 }
 
+/// Like [`canned_rpc`], but answers each JSON-RPC method with its own `result` from `results`,
+/// for flows that call the datasource more than once. A method not in `results` gets `null`.
+pub async fn rpc_by_method(results: Vec<(&'static str, serde_json::Value)>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind rpc by method");
+    let addr = listener.local_addr().expect("local addr");
+    let results = std::sync::Arc::new(results);
+
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let results = results.clone();
+            tokio::spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                // The method is in the body, which may arrive after the headers.
+                let mut request = Vec::new();
+                let mut buf = [0u8; 16 * 1024];
+                let body = loop {
+                    let Ok(read) = stream.read(&mut buf).await else {
+                        return;
+                    };
+                    if read == 0 {
+                        return;
+                    }
+                    request.extend_from_slice(&buf[..read]);
+                    let text = String::from_utf8_lossy(&request);
+                    let Some((headers, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break body.to_string();
+                    }
+                };
+                let request: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                let result = results
+                    .iter()
+                    .find(|(method, _)| request["method"] == *method)
+                    .map(|(_, result)| result.clone())
+                    .unwrap_or_default();
+                let body =
+                    serde_json::json!({ "jsonrpc": "2.0", "result": result, "id": request["id"] })
+                        .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.flush().await;
+            });
+        }
+    });
+
+    format!("http://{addr}")
+}
+
 /// `Obligation.unhealthy_borrow_value_sf` (u128), counting the discriminator.
 pub const UNHEALTHY_OFFSET: usize = 2256;
 
