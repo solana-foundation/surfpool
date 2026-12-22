@@ -6114,36 +6114,48 @@ mod tests {
         let mut setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
         let locker = setup.context.svm_locker.clone();
         let payer = Keypair::new();
-        locker
-            .airdrop(&payer.pubkey(), 2 * LAMPORTS_PER_SOL)
-            .unwrap()
-            .unwrap();
+        let other_payer = Keypair::new();
+        for keypair in [&payer, &other_payer] {
+            locker
+                .airdrop(&keypair.pubkey(), 2 * LAMPORTS_PER_SOL)
+                .unwrap()
+                .unwrap();
+        }
         locker.confirm_current_block(&None).await.unwrap();
 
-        let message = V1Message::try_compile_with_config(
-            &payer.pubkey(),
-            &[transfer(
+        let blockhash = locker.with_svm_reader(|svm| svm.latest_blockhash());
+        let build = |payer: &Keypair, limit, fee| {
+            let message = V1Message::try_compile_with_config(
                 &payer.pubkey(),
-                &Pubkey::new_unique(),
-                LAMPORTS_PER_SOL,
-            )],
-            locker.with_svm_reader(|svm| svm.latest_blockhash()),
-            TransactionConfig::empty()
-                .with_compute_unit_limit(limit)
-                .with_priority_fee(fee),
-        )
-        .unwrap();
-        let tx = VersionedTransaction::try_new(VersionedMessage::V1(message), &[&payer]).unwrap();
-        setup.process_txs(vec![tx]).await;
+                &[transfer(
+                    &payer.pubkey(),
+                    &Pubkey::new_unique(),
+                    LAMPORTS_PER_SOL,
+                )],
+                blockhash,
+                TransactionConfig::empty()
+                    .with_compute_unit_limit(limit)
+                    .with_priority_fee(fee),
+            )
+            .unwrap();
+            VersionedTransaction::try_new(VersionedMessage::V1(message), &[payer]).unwrap()
+        };
+        // A second payer sets a lower slot minimum of 5 micro-lamports per CU.
+        let tx = build(&payer, limit, fee);
+        let cheaper = build(&other_payer, 200_000, 1);
+        setup.process_txs(vec![tx, cheaper]).await;
         locker.confirm_current_block(&None).await.unwrap();
 
-        for accounts in [None, Some(vec![payer.pubkey().to_string()])] {
+        for (accounts, price) in [
+            (None, 5),
+            (Some(vec![payer.pubkey().to_string()]), expected),
+        ] {
             let fees = setup
                 .rpc
                 .get_recent_prioritization_fees(Some(setup.context.clone()), accounts)
                 .await
                 .unwrap();
-            assert_eq!(fees.last().unwrap().prioritization_fee, expected);
+            assert_eq!(fees.last().unwrap().prioritization_fee, price);
         }
     }
 
