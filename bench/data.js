@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1797622428037,
+  "lastUpdate": 1797952583225,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -2459,6 +2459,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2274.7480139165536,
             "range": "2206.8..2284.3",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "akshatcoder@outlook.com",
+            "name": "akshat sharma",
+            "username": "akshatcoder-hash"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "a812ec97bc6265afa9dfde1d4069a210f78c67f1",
+          "message": "fix(core): honor getSlotLeaders limit (#956)",
+          "timestamp": "2026-12-22T10:11:26-05:00",
+          "tree_id": "10e456c16362033dbe3f4a85c2b2fb97871a72fd",
+          "url": "https://github.com/solana-foundation/surfpool/commit/a812ec97bc6265afa9dfde1d4069a210f78c67f1"
+        },
+        "date": 1797952582088,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.8,
+            "range": "98.4..99.6",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64620.8,
+            "range": "61051.2..65381.7",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2300.3,
+            "range": "2270.5..2319.9",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2250.252076068596,
+            "range": "2213.3..2259.1",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2401.7,
+            "range": "2356.9..2448.0",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2345.6947391885774,
+            "range": "2302.9..2395.2",
             "unit": "tx/s"
           }
         ]
