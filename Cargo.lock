@@ -5058,9 +5058,9 @@ checksum = "92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0"
 
 [[package]]
 name = "litesvm"
-version = "0.18.3"
+version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1cac29be8a4ac3500882a897a2e7e98a02cf4c8436618a46c20c9445fdbc52f"
+checksum = "ecc31a40e7a626eaa91e656ec4c7d2edd93ac8e952105af622fbf51e9aebba95"
 dependencies = [
  "agave-feature-set",
  "agave-precompiles",
@@ -5128,9 +5128,9 @@ dependencies = [
 
 [[package]]
 name = "litesvm-token"
-version = "0.18.3"
+version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6f8359c1d81a2a7808eb720a9b2db2cdf96b29152ace29633b148da3080e99f"
+checksum = "95810ae00f49db8e247e193eac552896384f27214ffc6c8598f041409d9f7125"
 dependencies = [
  "litesvm",
  "smallvec",

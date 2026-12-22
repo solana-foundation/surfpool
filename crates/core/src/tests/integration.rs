@@ -3145,6 +3145,15 @@ async fn test_profile_transaction_token_transfer(test_type: TestType) {
     let recent_blockhash = svm_locker.with_svm_reader(|svm| svm.latest_blockhash());
     println!("Recent blockhash after airdrop: {}", recent_blockhash);
 
+    // The associated token program creates Token-2022 accounts with the
+    // ImmutableOwner extension, so each ATA below is larger than a plain token account.
+    let ata_space = ExtensionType::try_calculate_account_len::<
+        spl_token_2022_interface::state::Account,
+    >(&[ExtensionType::ImmutableOwner])
+    .unwrap();
+    let ata_rent =
+        svm_locker.with_svm_reader(|svm| svm.inner.minimum_balance_for_rent_exemption(ata_space));
+
     // Create account for mint
     let mint_rent = 1461600;
     let create_account_ix = system_instruction::create_account(
@@ -3405,7 +3414,7 @@ async fn test_profile_transaction_token_transfer(test_type: TestType) {
                 UiAccountChange::Update(before, after) => {
                     assert_eq!(
                         after.lamports,
-                        before.lamports - 1_513_840,
+                        before.lamports - ata_rent,
                         "Payer account should be original balance minus rent"
                     );
                 }
@@ -3439,7 +3448,7 @@ async fn test_profile_transaction_token_transfer(test_type: TestType) {
             match source_ata_change {
                 UiAccountChange::Create(new) => {
                     assert_eq!(
-                        new.lamports, 1_513_840,
+                        new.lamports, ata_rent,
                         "Source ATA should have the correct lamports after creation"
                     );
                     assert_eq!(

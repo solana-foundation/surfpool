@@ -2940,6 +2940,19 @@ mod tests {
                 .minimum_balance_for_rent_exemption(mint_space)
         });
 
+        // The associated token program creates Token-2022 accounts with the
+        // ImmutableOwner extension, so each ATA below is larger than a plain token account.
+        let ata_space =
+            spl_token_2022_interface::extension::ExtensionType::try_calculate_account_len::<
+                spl_token_2022_interface::state::Account,
+            >(&[spl_token_2022_interface::extension::ExtensionType::ImmutableOwner])
+            .unwrap();
+        let ata_rent = client.context.svm_locker.with_svm_reader(|svm_reader| {
+            svm_reader
+                .inner
+                .minimum_balance_for_rent_exemption(ata_space)
+        });
+
         // Instruction to create new account for mint (token 2022 program)
         let create_account_instruction = create_account(
             &payer.pubkey(),                 // payer
@@ -3200,7 +3213,7 @@ mod tests {
                     UiAccountChange::Update(before, after) => {
                         assert_eq!(
                             after.lamports,
-                            before.lamports - 1_513_840,
+                            before.lamports - ata_rent,
                             "Payer account should be original balance minus rent"
                         );
                     }
@@ -3234,7 +3247,7 @@ mod tests {
                 match source_ata_change {
                     UiAccountChange::Create(new) => {
                         assert_eq!(
-                            new.lamports, 1_513_840,
+                            new.lamports, ata_rent,
                             "Source ATA should have the correct lamports after creation"
                         );
                         assert_eq!(
@@ -3309,7 +3322,7 @@ mod tests {
                     UiAccountChange::Update(before, after) => {
                         assert_eq!(
                             after.lamports,
-                            before.lamports - 1_513_840,
+                            before.lamports - ata_rent,
                             "Payer account should be original balance minus rent"
                         );
                     }
@@ -3343,7 +3356,7 @@ mod tests {
                 match destination_ata_change {
                     UiAccountChange::Create(new) => {
                         assert_eq!(
-                            new.lamports, 1_513_840,
+                            new.lamports, ata_rent,
                             "Source ATA should have the correct lamports after creation"
                         );
                         assert_eq!(
