@@ -62,15 +62,20 @@ The `PR hygiene` workflow checks every pull request that a bot didn't open:
 | --- | --- | --- | --- |
 | Accepted issue linked | The description says `Fixes #<issue>` for an open issue labeled `accepted` | Labels the pull request `needs-issue` and closes it | Authors without write access |
 | Commits signed | Every commit is verified | Requests changes until every commit is verified | Everyone |
+| Pull request size | At most 1,000 added lines, not counting lockfiles and protocol `idl.json` files | Closes the pull request | Authors without write access |
+| Restricted files unchanged | No changes to files under `.github/` | Closes the pull request | Authors without write access |
+| Account age | A GitHub account at least 30 days old | Closes the pull request | Authors without write access |
 
 Typos, broken links, and comment-only fixes don't need an issue. Write `Linked issue: trivial` in the description instead.
+
+Tests count toward the size limit. Split a larger change into pull requests that can each be reviewed on their own, and describe the split in the issue. If a change can't be split, or needs to modify a file under `.github/`, explain why in a comment on the closed pull request. A maintainer can reopen it.
 
 ### If your pull request was closed for a missing issue
 
 1. Get the issue labeled `accepted`.
 2. Edit the pull request description to add `Fixes #<issue>`. If the line is already there, make any edit to the description, because labeling the issue doesn't re-run the check.
 
-The check then removes the label and reopens the pull request. Don't force-push while the pull request is closed, even to sign commits: GitHub can't reopen a pull request whose branch was force-pushed after it closed.
+The check then removes the label and reopens the pull request. If the pull request was also closed for its size or for changing restricted files, a maintainer has to reopen it. Don't force-push while the pull request is closed, even to sign commits: GitHub can't reopen a pull request whose branch was force-pushed after it closed.
 
 ## AI use
 
