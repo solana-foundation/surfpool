@@ -6959,6 +6959,78 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn executed_transactions_report_cost_units_in_get_transaction_and_get_block() {
+        use solana_cost_model::block_cost_limits::{
+            INSTRUCTION_DATA_BYTES_COST, SIGNATURE_COST, WRITE_LOCK_UNITS,
+        };
+        use solana_program_runtime::execution_budget::DEFAULT_HEAP_COST;
+
+        let mut setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
+        let (airdrop, ok, failed, slot) = confirmed_transfers(&mut setup).await;
+        // Every transaction here is a system transfer: one signature, two write locks, a 12
+        // byte instruction and one heap page of loaded account data.
+        let transfer_surcharge = SIGNATURE_COST
+            + 2 * WRITE_LOCK_UNITS
+            + 12 / INSTRUCTION_DATA_BYTES_COST
+            + DEFAULT_HEAP_COST;
+
+        for signature in [airdrop, ok, failed] {
+            let tx = setup
+                .rpc
+                .get_transaction(
+                    Some(setup.context.clone()),
+                    signature.to_string(),
+                    Some(RpcEncodingConfigWrapper::Current(Some(
+                        get_default_transaction_config(),
+                    ))),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let meta = tx.transaction.meta.unwrap();
+            let OptionSerializer::Some(cost_units) = meta.cost_units else {
+                panic!("getTransaction meta.costUnits missing for {signature}");
+            };
+            let OptionSerializer::Some(compute_units) = meta.compute_units_consumed else {
+                panic!("getTransaction meta.computeUnitsConsumed missing for {signature}");
+            };
+            assert_eq!(
+                cost_units,
+                compute_units + transfer_surcharge,
+                "getTransaction costUnits for {signature}"
+            );
+        }
+
+        let block = setup
+            .rpc
+            .get_block(
+                Some(setup.context),
+                slot,
+                Some(RpcEncodingConfigWrapper::Current(Some(RpcBlockConfig {
+                    transaction_details: Some(TransactionDetails::Full),
+                    commitment: Some(CommitmentConfig::confirmed()),
+                    max_supported_transaction_version: Some(0),
+                    ..RpcBlockConfig::default()
+                }))),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let transactions = block.transactions.unwrap();
+        assert!(!transactions.is_empty());
+        for tx in transactions {
+            let meta = tx.meta.unwrap();
+            let OptionSerializer::Some(cost_units) = meta.cost_units else {
+                panic!("getBlock meta.costUnits missing");
+            };
+            let OptionSerializer::Some(compute_units) = meta.compute_units_consumed else {
+                panic!("getBlock meta.computeUnitsConsumed missing");
+            };
+            assert_eq!(cost_units, compute_units + transfer_surcharge);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn test_get_block_transaction_details_and_rewards() {
         let mut setup = TestSetup::new_with_serial_vm_executor(SurfpoolFullRpc);
         let (_, ok, failed, slot) = confirmed_transfers(&mut setup).await;

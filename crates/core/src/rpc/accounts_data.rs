@@ -1,7 +1,7 @@
 use jsonrpc_core::{BoxFuture, Result};
 use jsonrpc_derive::rpc;
 use solana_account_decoder::{
-    UiAccount,
+    UiAccount, UiAccountEncoding,
     parse_token::{UiTokenAmount, token_amount_to_ui_amount_v3},
 };
 use solana_client::{
@@ -358,7 +358,11 @@ impl AccountsData for SurfpoolAccountsDataRpc {
         pubkey_str: String,
         config: Option<RpcAccountInfoConfig>,
     ) -> BoxFuture<Result<RpcResponse<Option<UiAccount>>>> {
-        let config = config.unwrap_or_default();
+        let mut config = config.unwrap_or_default();
+        // Agave defaults getAccountInfo to binary, a bare base58 string.
+        if config.encoding.is_none() {
+            config.encoding = Some(UiAccountEncoding::Binary);
+        }
         let pubkey = match verify_pubkey(&pubkey_str) {
             Ok(res) => res,
             Err(e) => return e.into(),
@@ -764,6 +768,44 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn get_account_info_defaults_to_legacy_binary_encoding() {
+        let setup = TestSetup::new(SurfpoolAccountsDataRpc);
+        let pubkey = Pubkey::new_unique();
+        let data = vec![1, 2, 3];
+        setup
+            .context
+            .svm_locker
+            .apply_account_update(
+                GetAccountResult::FoundAccount(
+                    pubkey,
+                    Account {
+                        lamports: 1_000,
+                        data: data.clone(),
+                        owner: Pubkey::new_unique(),
+                        executable: false,
+                        rent_epoch: 0,
+                    },
+                    AccountSource::Generated,
+                ),
+                AccountUpdatePolicy::Authoritative,
+            )
+            .unwrap();
+
+        let account = setup
+            .rpc
+            .get_account_info(Some(setup.context), pubkey.to_string(), None)
+            .await
+            .unwrap()
+            .value
+            .unwrap();
+
+        assert_eq!(
+            account.data,
+            solana_account_decoder::UiAccountData::LegacyBinary(bs58::encode(data).into_string())
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

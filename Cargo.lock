@@ -12162,6 +12162,7 @@ dependencies = [
  "solana-clock 3.2.1",
  "solana-commitment-config",
  "solana-compute-budget-interface",
+ "solana-cost-model",
  "solana-ed25519-program",
  "solana-epoch-info",
  "solana-epoch-schedule 3.3.0",
