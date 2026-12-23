@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798037958462,
+  "lastUpdate": 1798060193712,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -2759,6 +2759,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2255.951247567384,
             "range": "2245.8..2295.5",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "oscurocalma@gmail.com",
+            "name": "failfmi",
+            "username": "failfmi"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "4e4773c15cf16d842960719c80bc35855718e620",
+          "message": "fix(scenarios): support HumidiFi schema-9 (#1040)",
+          "timestamp": "2026-12-23T16:05:03-05:00",
+          "tree_id": "0ee1a7322d5bb2095a71870381d6b4e284a32ada",
+          "url": "https://github.com/solana-foundation/surfpool/commit/4e4773c15cf16d842960719c80bc35855718e620"
+        },
+        "date": 1798060192262,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 97.3,
+            "range": "97.2..98.1",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64908.7,
+            "range": "61776.3..65267.7",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2302.2,
+            "range": "2257.9..2311.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2245.743690401395,
+            "range": "2198.7..2253.0",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2367.3,
+            "range": "2332.6..2374.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2311.146949132888,
+            "range": "2284.8..2312.7",
             "unit": "tx/s"
           }
         ]
