@@ -26,6 +26,9 @@ jobs:
   pr-hygiene:
     uses: solana-foundation/github-workflows/.github/workflows/pr-hygiene.yml@92e94b40774031d2d3d988edec8ba1f64a9b7628 # v0.8.0
     with:
+      # Pull requests numbered 1054 and below were opened before an accepted
+      # issue was required, so they don't need to link one.
+      linked-issue: ${{ github.event.pull_request.number > 1054 }}
       attribution: false
       max-added-lines: 1000
       # Setting this input replaces the shared workflow's default list, so the
