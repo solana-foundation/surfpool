@@ -419,10 +419,14 @@ pub struct StartRuntimeOptions {
         long_help = "Print logs instead of launching the terminal UI dashboard.\n\nExample: surfpool start --no-tui"
     )]
     pub no_tui: bool,
-    /// Disable Surfpool Studio.
-    #[clap(long = "no-studio", default_value = "false")]
+    /// Disable the Surfpool Studio web UI.
+    #[clap(
+        long = "no-studio",
+        default_value = "false",
+        long_help = "Disable the Surfpool Studio web UI. The scenario API and MCP still use --studio-port."
+    )]
     pub no_studio: bool,
-    /// Bind Studio to this port.
+    /// Bind the Studio web UI, scenario API, and MCP server to this port.
     #[arg(
         long = "studio-port",
         short = 's',
@@ -438,7 +442,7 @@ pub struct StartRuntimeOptions {
         long = "ci",
         action=ArgAction::SetTrue,
         default_value = "false",
-        long_help = "Use settings suitable for CI. This disables the TUI, Studio, instruction profiling, and log output."
+        long_help = "Use settings suitable for CI. This disables the terminal UI, Studio web UI, instruction profiling, and log output.\n\nThe scenario API and MCP still use --studio-port."
     )]
     pub ci: bool,
 }
