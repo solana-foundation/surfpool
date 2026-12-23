@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798060193712,
+  "lastUpdate": 1798061252944,
   "repoUrl": "https://github.com/solana-foundation/surfpool",
   "entries": {
     "surfpool throughput": [
@@ -2819,6 +2819,66 @@ window.BENCHMARK_DATA = {
             "name": "send_tx_no_profiling/tps_confirmed",
             "value": 2311.146949132888,
             "range": "2284.8..2312.7",
+            "unit": "tx/s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aelmanaa@users.noreply.github.com",
+            "name": "Amine E.",
+            "username": "aelmanaa"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "e388e784ac058758dd4d734c2a298d8d1aad06bc",
+          "message": "fix(cli): clarify Studio flags in start help (#994)",
+          "timestamp": "2026-12-23T16:22:52-05:00",
+          "tree_id": "086acf12695d3f3d2c6c865b68dc8a5bbb97c77d",
+          "url": "https://github.com/solana-foundation/surfpool/commit/e388e784ac058758dd4d734c2a298d8d1aad06bc"
+        },
+        "date": 1798061251946,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "gpa/rps",
+            "value": 98.4,
+            "range": "97.7..99.9",
+            "unit": "req/s"
+          },
+          {
+            "name": "reads/rps",
+            "value": 64170.9,
+            "range": "62928.1..65878.3",
+            "unit": "req/s"
+          },
+          {
+            "name": "send_tx_default/send_rate",
+            "value": 2292.7,
+            "range": "2266.5..2328.1",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_default/tps_confirmed",
+            "value": 2231.0318277088395,
+            "range": "2208.4..2266.6",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/send_rate",
+            "value": 2338.2,
+            "range": "2332.5..2348.8",
+            "unit": "tx/s"
+          },
+          {
+            "name": "send_tx_no_profiling/tps_confirmed",
+            "value": 2283.021682738611,
+            "range": "2278.0..2288.0",
             "unit": "tx/s"
           }
         ]
