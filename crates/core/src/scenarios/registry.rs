@@ -90,11 +90,10 @@ pub const GOONFI_VAULT_OVERRIDES_CONTENT: &str =
 pub const GOONFI_KEEP_ALIVE_CONTENT: &str = include_str!("./protocols/goonfi/v2/keep-alive.yaml");
 
 pub const HUMIDIFI_MARKET_OVERRIDES_CONTENT: &str =
-    include_str!("./protocols/humidifi/v8/market-overrides.yaml");
+    include_str!("./protocols/humidifi/market-overrides.yaml");
 pub const HUMIDIFI_VAULT_OVERRIDES_CONTENT: &str =
-    include_str!("./protocols/humidifi/v8/vault-overrides.yaml");
-pub const HUMIDIFI_KEEP_ALIVE_CONTENT: &str =
-    include_str!("./protocols/humidifi/v8/keep-alive.yaml");
+    include_str!("./protocols/humidifi/vault-overrides.yaml");
+pub const HUMIDIFI_KEEP_ALIVE_CONTENT: &str = include_str!("./protocols/humidifi/keep-alive.yaml");
 
 pub const WHIRLPOOL_IDL_CONTENT: &str = include_str!("./protocols/whirlpool/v1/idl.json");
 pub const WHIRLPOOL_OVERRIDES_CONTENT: &str =
