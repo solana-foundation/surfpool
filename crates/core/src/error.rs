@@ -477,6 +477,10 @@ impl SurfpoolError {
         )))
     }
 
+    pub fn block_not_available(slot: Slot) -> Self {
+        Self(RpcCustomError::BlockNotAvailable { slot }.into())
+    }
+
     /// A slot a time travel skipped, as Agave answers it: skipped once rooted, else unavailable.
     pub fn slot_skipped(slot: Slot, rooted: bool) -> Self {
         Self(match rooted {
