@@ -20,6 +20,22 @@ surfnet.stop();
 Wire it into test teardown (e.g. `afterAll`) to avoid `connection reset` /
 `broken pipe` warnings caused by the OS yanking sockets at process exit.
 
+### Fixed ports and fixture accounts
+
+To stand in for `solana-test-validator`, bind the default ports and load the
+same `solana account --output json` fixtures it takes with `--account-dir`:
+
+```ts
+const surfnet = Surfnet.startWithConfig({
+  rpcPort: 8899,
+  wsPort: 8900,
+  accountDirs: ["./fixtures"],
+});
+```
+
+`startWithConfig` throws if a port is already in use. `snapshotFiles` preloads
+JSON written from `surfnet_exportSnapshot` instead.
+
 ## Kit plugin (`@solana/surfpool/kit`)
 
 The `@solana/surfpool/kit` entry provides an [`@solana/kit`](https://github.com/anza-xyz/kit)

@@ -47,6 +47,58 @@ test("startWithConfig accepts feature-gate enable/disable lists", async () => {
   );
 });
 
+test("startWithConfig binds rpcPort/wsPort and preloads accountDirs", async () => {
+  const [rpcPort, wsPort] = await freePorts(2);
+  const address = Surfnet.newKeypair().publicKey;
+  const accountDir = fs.mkdtempSync(path.join(os.tmpdir(), "surfpool-accounts-"));
+  fs.writeFileSync(
+    path.join(accountDir, "account.json"),
+    JSON.stringify({
+      pubkey: address,
+      account: {
+        lamports: 1_461_600,
+        data: [Buffer.from([1, 2, 3]).toString("base64"), "base64"],
+        owner: SPL_TOKEN_PROGRAM,
+        executable: false,
+        rentEpoch: 0,
+        space: 3,
+      },
+    }),
+  );
+
+  const surfnet = Surfnet.startWithConfig({ rpcPort, wsPort, accountDirs: [accountDir] });
+  try {
+    assert.equal(surfnet.rpcUrl, `http://127.0.0.1:${rpcPort}`);
+    assert.equal(surfnet.wsUrl, `ws://127.0.0.1:${wsPort}`);
+
+    const accountInfo = await getAccountInfo(surfnet.rpcUrl, address);
+    assert.equal(accountInfo.lamports, 1_461_600);
+    assert.equal(accountInfo.owner, SPL_TOKEN_PROGRAM);
+    assert.deepEqual(Array.from(Buffer.from(accountInfo.data[0], "base64")), [1, 2, 3]);
+  } finally {
+    surfnet.stop();
+    fs.rmSync(accountDir, { recursive: true, force: true });
+  }
+});
+
+test("startWithConfig rejects a busy or out-of-range port", async () => {
+  const squatter = require("node:net").createServer();
+  await new Promise((resolve, reject) => {
+    squatter.once("error", reject);
+    squatter.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    assert.throws(
+      () => Surfnet.startWithConfig({ rpcPort: squatter.address().port }),
+      /already in use/,
+    );
+  } finally {
+    await new Promise((resolve) => squatter.close(resolve));
+  }
+
+  assert.throws(() => Surfnet.startWithConfig({ wsPort: 70_000 }), /wsPort must be at most 65535/);
+});
+
 test("SOL account helpers can set and reset account state", async () => {
   const surfnet = Surfnet.start();
   const address = Surfnet.newKeypair().publicKey;
@@ -233,6 +285,23 @@ async function getTokenAmount(rpcUrl, address) {
     { commitment: "processed" },
   ]);
   return result.value.amount;
+}
+
+// Holds every listener until all ports are read, so the ports are distinct.
+async function freePorts(count) {
+  const servers = await Promise.all(
+    Array.from({ length: count }, async () => {
+      const server = require("node:net").createServer();
+      await new Promise((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      return server;
+    }),
+  );
+  const ports = servers.map((server) => server.address().port);
+  await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+  return ports;
 }
 
 async function getOptionalAccountInfo(rpcUrl, address) {
