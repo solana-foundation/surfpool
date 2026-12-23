@@ -2932,7 +2932,8 @@ fn simulation_fee(metadata: &TransactionMetadata, error: Option<&TransactionErro
         || matches!(
             error,
             Some(
-                TransactionError::InvalidProgramForExecution
+                TransactionError::ProgramAccountNotFound
+                    | TransactionError::InvalidProgramForExecution
                     | TransactionError::MaxLoadedAccountsDataSizeExceeded
             )
         )
@@ -5605,7 +5606,7 @@ mod tests {
                 TransactionError::InsufficientFundsForRent { .. }
             )),
             "program" | "unsigned_program" => {
-                assert_eq!(direct.err, TransactionError::InvalidProgramForExecution);
+                assert_eq!(direct.err, TransactionError::ProgramAccountNotFound);
                 assert!(direct.meta.logs.is_empty());
                 assert_eq!(direct.meta.compute_units_consumed, 0);
             }

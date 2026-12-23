@@ -730,7 +730,9 @@ mod tests {
             .get_minimum_balance_for_rent_exemption(Some(setup.context), 0, None)
             .unwrap();
 
-        assert_eq!(rent, 650_240);
+        // A zero-byte account still pays for 128 bytes of account metadata, at
+        // mainnet's 2,575 lamports per byte.
+        assert_eq!(rent, 329_600);
     }
 
     #[tokio::test(flavor = "multi_thread")]

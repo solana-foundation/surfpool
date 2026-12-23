@@ -586,6 +586,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "annotate-snippets"
+version = "0.12.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96401ca08501972288ecbcde33902fce858bf73fbcbdf91dab8c3a9544e106bb"
+dependencies = [
+ "anstyle",
+ "unicode-width",
+]
+
+[[package]]
 name = "ansi_term"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -957,6 +967,12 @@ dependencies = [
  "num-traits",
  "rand 0.8.6",
 ]
+
+[[package]]
+name = "arraydeque"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d902e3d592a523def97af8f317b08ce16b7ab854c1985a0c671e6f15cebc236"
 
 [[package]]
 name = "arrayref"
@@ -2978,6 +2994,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "encoding_rs_io"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fba3fe847045ecff794b9c138293a80db914678c453ad63fbf0c6a9eb6e00b22"
+dependencies = [
+ "encoding_rs",
+]
+
+[[package]]
 name = "enum-iterator"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3555,6 +3580,16 @@ dependencies = [
  "log 0.4.33",
  "regex-automata",
  "regex-syntax",
+]
+
+[[package]]
+name = "granit-parser"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
+dependencies = [
+ "arraydeque",
+ "smallvec",
 ]
 
 [[package]]
@@ -4977,12 +5012,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libyml"
-version = "0.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64804cc6a5042d4f05379909ba25b503ec04e2c082151d62122d5dcaa274b961"
-
-[[package]]
 name = "light-poseidon"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5029,9 +5058,9 @@ checksum = "92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0"
 
 [[package]]
 name = "litesvm"
-version = "0.18.3"
+version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1cac29be8a4ac3500882a897a2e7e98a02cf4c8436618a46c20c9445fdbc52f"
+checksum = "ecc31a40e7a626eaa91e656ec4c7d2edd93ac8e952105af622fbf51e9aebba95"
 dependencies = [
  "agave-feature-set",
  "agave-precompiles",
@@ -5099,9 +5128,9 @@ dependencies = [
 
 [[package]]
 name = "litesvm-token"
-version = "0.18.3"
+version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6f8359c1d81a2a7808eb720a9b2db2cdf96b29152ace29633b148da3080e99f"
+checksum = "95810ae00f49db8e247e193eac552896384f27214ffc6c8598f041409d9f7125"
 dependencies = [
  "litesvm",
  "smallvec",
@@ -7371,6 +7400,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde-saphyr"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
+dependencies = [
+ "annotate-snippets",
+ "encoding_rs_io",
+ "granit-parser",
+ "num-traits",
+ "serde_core",
+ "smallvec",
+]
+
+[[package]]
 name = "serde-value"
 version = "0.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7500,23 +7543,6 @@ dependencies = [
  "ryu",
  "serde",
  "unsafe-libyaml",
-]
-
-[[package]]
-name = "serde_yml"
-version = "0.0.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e76bab63c3fd98d27c17f9cbce177f64a91f5e69ac04cafe04e1bb25d1dc3c"
-dependencies = [
- "indexmap 2.14.0",
- "itoa",
- "libyml",
- "log 0.4.33",
- "memchr",
- "ryu",
- "serde",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -12985,9 +13011,9 @@ dependencies = [
 
 [[package]]
 name = "txtx-addon-kit"
-version = "0.4.16"
+version = "0.4.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc939ae59b4166ce3e02f244d71edc6ce005d690ffc7c3d38ecdf6bbc5e92638"
+checksum = "f731e87029c50539afa607576bac6c90bc442e05a663c51b2cf40b6804c844c5"
 dependencies = [
  "bip32",
  "crossbeam-channel",
@@ -13083,9 +13109,9 @@ dependencies = [
 
 [[package]]
 name = "txtx-core"
-version = "0.4.19"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80f8e4488110c212769b8888014070eb8482ec7b6e33bd660517555b37ec9607"
+checksum = "6073c58b174380e528ac5ad9a08959391377820c269f82e8a281f3f0bdc57586"
 dependencies = [
  "base64 0.22.1",
  "better-debug",
@@ -13101,9 +13127,9 @@ dependencies = [
  "petgraph",
  "ripemd",
  "serde",
+ "serde-saphyr",
  "serde_json",
  "serde_with",
- "serde_yml",
  "similar",
  "strum 0.26.3",
  "thiserror 1.0.69",
@@ -13113,9 +13139,9 @@ dependencies = [
 
 [[package]]
 name = "txtx-gql"
-version = "0.3.12"
+version = "0.3.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5f18ffb5dddc9bbd0da33d9a6688818b94934c3e0f2ce88364546576e928e48"
+checksum = "5b4a2ec406b4977b6e0dde1da1a70a260f40463d00e64d75ef252d6ac1751369"
 dependencies = [
  "async-stream",
  "futures 0.3.34",
@@ -13127,9 +13153,9 @@ dependencies = [
 
 [[package]]
 name = "txtx-supervisor-ui"
-version = "0.2.12"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e0737b169867a15dae5a28ec62c6d26e63cff8e4d031708f38da5771d0f8d5ea"
+checksum = "11537ad88b8f3df55c39fdc6f60da342faada1931303e45640e67def7baccdd1"
 dependencies = [
  "actix-cors",
  "actix-web",
