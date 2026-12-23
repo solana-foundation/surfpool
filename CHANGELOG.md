@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.12.0](https://github.com/solana-foundation/surfpool/compare/v1.11.0...v1.12.0) (2026-12-23)
+
+
+### Features
+
+* **cli:** support updating to edge releases ([#1039](https://github.com/solana-foundation/surfpool/issues/1039)) ([fcc4341](https://github.com/solana-foundation/surfpool/commit/fcc43414f8c8f4adda7448b53d9c418c005d3427))
+* **core:** name the program error when a transaction fails ([#950](https://github.com/solana-foundation/surfpool/issues/950)) ([5064a40](https://github.com/solana-foundation/surfpool/commit/5064a403991ae1b4ab70ba9755c711c60e15262d))
+* **scenarios:** add Phoenix spot collateral templates and refresh its IDL ([#1035](https://github.com/solana-foundation/surfpool/issues/1035)) ([6e7179f](https://github.com/solana-foundation/surfpool/commit/6e7179ff92f96283032c4cebb6115f7c2c253450))
+
+
+### Bug Fixes
+
+* **cli:** clarify Studio flags in start help ([#994](https://github.com/solana-foundation/surfpool/issues/994)) ([e388e78](https://github.com/solana-foundation/surfpool/commit/e388e784ac058758dd4d734c2a298d8d1aad06bc))
+* **core:** honor getSlotLeaders limit ([#956](https://github.com/solana-foundation/surfpool/issues/956)) ([a812ec9](https://github.com/solana-foundation/surfpool/commit/a812ec97bc6265afa9dfde1d4069a210f78c67f1))
+* **core:** return processed statuses from getSignatureStatuses ([#961](https://github.com/solana-foundation/surfpool/issues/961)) ([f7e1537](https://github.com/solana-foundation/surfpool/commit/f7e15372746640541dae078feb9ebfd1a7fabec3))
+* **mcp:** only name registered methods in the call_surfnet_rpc description ([#978](https://github.com/solana-foundation/surfpool/issues/978)) ([ab0d737](https://github.com/solana-foundation/surfpool/commit/ab0d7375b9de094ddc7a21f8b5f1efe56cc9010e))
+* **rpc:** include V1 priority fees in getRecentPrioritizationFees ([#1052](https://github.com/solana-foundation/surfpool/issues/1052)) ([13aab6a](https://github.com/solana-foundation/surfpool/commit/13aab6a4db9c70b513d8bfeb3539ce6d96f090a9))
+* **rpc:** read confirmed and finalized accounts at the slot they report ([#908](https://github.com/solana-foundation/surfpool/issues/908)) ([81dc0ad](https://github.com/solana-foundation/surfpool/commit/81dc0ad0eaf652f21dfc2f315129d536e6a37001))
+* **rpc:** report the stake minimum delegation as Agave does ([#993](https://github.com/solana-foundation/surfpool/issues/993)) ([2a98876](https://github.com/solana-foundation/surfpool/commit/2a98876a0af342cdca353909c5e348938f946714))
+* **rpc:** return null accounts from a failed simulateTransaction, like Agave ([#1019](https://github.com/solana-foundation/surfpool/issues/1019)) ([b04a31a](https://github.com/solana-foundation/surfpool/commit/b04a31af2a4d5111fce1a21ecd650af53efb6b09))
+* **rpc:** return the requested accounts a simulated transaction does not write, as Agave does ([#963](https://github.com/solana-foundation/surfpool/issues/963)) ([f8f53ff](https://github.com/solana-foundation/surfpool/commit/f8f53ff73bd14543d70e699935a3a423a4c1280b))
+* **scenarios:** bundle the latest Pump IDL from pump-public-docs ([#1036](https://github.com/solana-foundation/surfpool/issues/1036)) ([1db1d50](https://github.com/solana-foundation/surfpool/commit/1db1d50e52c9262b53b38223fb2bb5a3c7190020))
+* **scenarios:** bundle the published Jupiter v6 and Kamino Lend IDLs ([#1034](https://github.com/solana-foundation/surfpool/issues/1034)) ([dd3de94](https://github.com/solana-foundation/surfpool/commit/dd3de94250c26b5333b30c0ea616a5dc31a6dece))
+* **scenarios:** support HumidiFi schema-9 ([#1040](https://github.com/solana-foundation/surfpool/issues/1040)) ([4e4773c](https://github.com/solana-foundation/surfpool/commit/4e4773c15cf16d842960719c80bc35855718e620))
+
 ## [1.11.0](https://github.com/solana-foundation/surfpool/compare/v1.10.0...v1.11.0) (2026-12-16)
 
 
