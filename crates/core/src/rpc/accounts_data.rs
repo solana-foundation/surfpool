@@ -2360,4 +2360,78 @@ mod tests {
         };
         assert_eq!(parsed.parsed["info"]["tokenAmount"]["decimals"], 6);
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn base58_account_reads_reject_data_over_128_bytes() {
+        use jsonrpc_core::ErrorCode;
+        use solana_account_decoder::{UiAccountData, UiAccountEncoding, UiDataSliceConfig};
+
+        let setup = TestSetup::new(SurfpoolAccountsDataRpc);
+        let pubkey = Pubkey::new_unique();
+        setup.context.svm_locker.with_svm_writer(|svm| {
+            svm.set_account(
+                &pubkey,
+                Account {
+                    lamports: 1,
+                    data: vec![7; 129],
+                    owner: Pubkey::new_unique(),
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap();
+        });
+
+        let message = "Encoded binary (base 58) data should be less than 128 bytes, please use Base64 encoding.";
+        let config = RpcAccountInfoConfig {
+            encoding: Some(UiAccountEncoding::Base58),
+            ..Default::default()
+        };
+
+        let error = setup
+            .rpc
+            .get_account_info(
+                Some(setup.context.clone()),
+                pubkey.to_string(),
+                Some(config.clone()),
+            )
+            .await
+            .expect_err("base58 over 128 bytes must fail");
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(error.message, message);
+
+        let error = setup
+            .rpc
+            .get_multiple_accounts(
+                Some(setup.context.clone()),
+                vec![pubkey.to_string()],
+                Some(config),
+            )
+            .await
+            .expect_err("base58 over 128 bytes must fail");
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(error.message, message);
+
+        let sliced = RpcAccountInfoConfig {
+            encoding: Some(UiAccountEncoding::Base58),
+            data_slice: Some(UiDataSliceConfig {
+                offset: 0,
+                length: 128,
+            }),
+            ..Default::default()
+        };
+        let response = setup
+            .rpc
+            .get_account_info(Some(setup.context), pubkey.to_string(), Some(sliced))
+            .await
+            .expect("a 128 byte slice fits base58");
+        let account = response.value.expect("the account should be returned");
+        match account.data {
+            UiAccountData::Binary(data, encoding) => {
+                assert_eq!(encoding, UiAccountEncoding::Base58);
+                assert_eq!(data, bs58::encode([7u8; 128]).into_string());
+            }
+            other => panic!("expected base58 account data, got {other:?}"),
+        }
+    }
 }

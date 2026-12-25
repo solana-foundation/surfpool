@@ -328,6 +328,14 @@ impl SurfpoolError {
         Self(Error::invalid_params(message.to_string()))
     }
 
+    pub fn base58_account_data_too_large() -> Self {
+        let mut error = Error::invalid_request();
+        error.message =
+            "Encoded binary (base 58) data should be less than 128 bytes, please use Base64 encoding."
+                .to_string();
+        Self(error)
+    }
+
     pub fn invalid_pubkey_at_index<D>(pubkey: &str, index: usize, data: D) -> Self
     where
         D: Serialize,

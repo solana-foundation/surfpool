@@ -2100,4 +2100,68 @@ mod tests {
         let processed = scan(CommitmentConfig::processed()).await.unwrap();
         assert_eq!(listed(processed), vec![token_account.to_string()]);
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn base58_token_and_program_accounts_reject_data_over_128_bytes() {
+        let setup = TestSetup::new(SurfpoolAccountsScanRpc);
+        let owner = Pubkey::new_unique();
+        let token_account_pubkey = Pubkey::new_unique();
+        let mut token_account_data = [0u8; TokenAccount::LEN];
+        TokenAccount {
+            mint: Pubkey::new_unique(),
+            owner,
+            amount: 1,
+            state: spl_token_interface::state::AccountState::Initialized,
+            ..Default::default()
+        }
+        .pack_into_slice(&mut token_account_data);
+
+        setup.context.svm_locker.with_svm_writer(|svm| {
+            svm.set_account(
+                &token_account_pubkey,
+                Account {
+                    lamports: 1_000_000,
+                    data: token_account_data.to_vec(),
+                    owner: spl_token_interface::ID,
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap();
+        });
+
+        let message = "Encoded binary (base 58) data should be less than 128 bytes, please use Base64 encoding.";
+        let config = RpcAccountInfoConfig {
+            encoding: Some(solana_account_decoder::UiAccountEncoding::Base58),
+            ..Default::default()
+        };
+
+        let error = setup
+            .rpc
+            .get_token_accounts_by_owner(
+                Some(setup.context.clone()),
+                owner.to_string(),
+                RpcTokenAccountsFilter::ProgramId(spl_token_interface::ID.to_string()),
+                Some(config.clone()),
+            )
+            .await
+            .expect_err("token account data over 128 bytes must fail base58");
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(error.message, message);
+
+        let error = setup
+            .rpc
+            .get_program_accounts(
+                Some(setup.context),
+                spl_token_interface::ID.to_string(),
+                Some(RpcProgramAccountsConfig {
+                    account_config: config,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .expect_err("program account data over 128 bytes must fail base58");
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        assert_eq!(error.message, message);
+    }
 }

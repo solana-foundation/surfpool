@@ -26,7 +26,8 @@ use litesvm::{
 };
 use solana_account::{Account, AccountSharedData, ReadableAccount};
 use solana_account_decoder::{
-    UiAccount, UiAccountData, UiAccountEncoding, UiDataSliceConfig, encode_ui_account,
+    MAX_BASE58_BYTES, UiAccount, UiAccountData, UiAccountEncoding, UiDataSliceConfig,
+    encode_ui_account,
     parse_account_data::{AccountAdditionalDataV3, ParsedAccount, SplTokenAdditionalDataV2},
 };
 use solana_client::{
@@ -4870,6 +4871,38 @@ impl SurfnetSvm {
         }
     }
 
+    /// `account` keyed and encoded as a read at `slot` returns it, rejecting base58 or binary
+    /// data over the 128 byte limit Agave enforces.
+    pub fn try_account_to_rpc_keyed_account<T: ReadableAccount>(
+        &self,
+        pubkey: &Pubkey,
+        account: &T,
+        config: &RpcAccountInfoConfig,
+        token_mint: Option<Pubkey>,
+        slot: Slot,
+    ) -> SurfpoolResult<RpcKeyedAccount> {
+        let encoding = config.encoding.unwrap_or(UiAccountEncoding::Base64);
+        if matches!(
+            encoding,
+            UiAccountEncoding::Binary | UiAccountEncoding::Base58
+        ) {
+            let data_len = config
+                .data_slice
+                .map(|slice| {
+                    usize::min(
+                        slice.length,
+                        account.data().len().saturating_sub(slice.offset),
+                    )
+                })
+                .unwrap_or(account.data().len());
+            if data_len > MAX_BASE58_BYTES {
+                return Err(SurfpoolError::base58_account_data_too_large());
+            }
+        }
+
+        Ok(self.account_to_rpc_keyed_account(pubkey, account, config, token_mint, slot))
+    }
+
     /// The live `token_accounts` of an index scan, rewound to `read`'s slot and encoded: the
     /// ones `filter` keeps, plus the accounts written since whose version at that slot is a token
     /// account that `belongs` to the scan.
@@ -4902,7 +4935,7 @@ impl SurfnetSvm {
                 TokenAccountsFilter::ProgramId(program_id) => account.owner == *program_id,
             })
             .map(|(pubkey, (token_account, account))| {
-                self.account_to_rpc_keyed_account(
+                self.try_account_to_rpc_keyed_account(
                     pubkey,
                     account,
                     config,
@@ -4910,7 +4943,7 @@ impl SurfnetSvm {
                     read.slot(),
                 )
             })
-            .collect();
+            .collect::<SurfpoolResult<Vec<_>>>()?;
         Ok(read.respond(keyed_accounts))
     }
 

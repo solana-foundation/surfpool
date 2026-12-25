@@ -1146,13 +1146,13 @@ impl SurfnetSvmLocker {
                         return Ok(None);
                     };
                     Ok(Some(
-                        svm.account_to_rpc_keyed_account(
+                        svm.try_account_to_rpc_keyed_account(
                             &pubkey,
                             &account,
                             config,
                             SurfnetSvm::token_account_mint(&account),
                             read.slot(),
-                        )
+                        )?
                         .account,
                     ))
                 })
@@ -3118,9 +3118,9 @@ impl SurfnetSvmLocker {
             }
             let (pubkey, account) = decode_remote_account(remote)?;
             let mint = SurfnetSvm::token_account_mint(&account);
-            local
-                .value
-                .push(svm.account_to_rpc_keyed_account(&pubkey, &account, config, mint, slot));
+            let keyed =
+                svm.try_account_to_rpc_keyed_account(&pubkey, &account, config, mint, slot)?;
+            local.value.push(keyed);
         }
         Ok(local)
     }
@@ -3870,13 +3870,13 @@ impl SurfnetSvmLocker {
                     continue;
                 }
 
-                filtered.push(svm_reader.account_to_rpc_keyed_account(
+                filtered.push(svm_reader.try_account_to_rpc_keyed_account(
                     pubkey,
                     account,
                     &account_config,
                     SurfnetSvm::token_account_mint(account),
                     read.slot(),
-                ));
+                )?);
             }
             Self::merge_remote(svm_reader, read.respond(filtered), remote, &account_config)
         })
