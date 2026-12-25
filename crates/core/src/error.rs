@@ -240,15 +240,8 @@ impl SurfpoolError {
         Self(error)
     }
 
-    pub fn unsupported_token_program(program_id: Pubkey) -> Self {
-        let mut error = Error::internal_error();
-        error.data = Some(json!(format!(
-            "Unsupported token program: {}. Only SPL Token ({}) and Token 2022 ({}) are currently supported.",
-            program_id,
-            spl_token_interface::ID,
-            spl_token_2022_interface::ID
-        )));
-        Self(error)
+    pub fn unsupported_token_program(_program_id: Pubkey) -> Self {
+        Self::invalid_params("Invalid param: unrecognized Token program id")
     }
 
     pub fn get_program_accounts<T>(program_id: Pubkey, e: T) -> Self
